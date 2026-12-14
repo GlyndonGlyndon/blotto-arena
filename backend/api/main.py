@@ -36,7 +36,7 @@ def _house_bot_to_source(bot_name: str) -> str:
     bot_fn = HOUSE_BOTS[bot_name]
     raw_src = inspect.getsource(bot_fn)
     renamed = raw_src.replace(f"def {bot_fn.__name__}(", "def play_round(", 1)
-    return f"import random\n\n{renamed}"
+    return f"import random\nfrom typing import Any\n\n{renamed}"
 
 
 @app.get("/health")

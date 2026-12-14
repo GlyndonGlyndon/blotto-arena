@@ -15,6 +15,7 @@ ALLOWED_IMPORTS = {
     "functools",
     "heapq",
     "bisect",
+    "typing",
 }
 
 BLOCKED_CALLS = {
@@ -98,6 +99,7 @@ def _compile_bot(source_code: str):
         "round": round,
         "set": set,
         "sorted": sorted,
+        "str": str,
         "sum": sum,
         "tuple": tuple,
         "zip": zip,
