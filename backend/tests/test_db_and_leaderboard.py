@@ -1,0 +1,131 @@
+import api.main as main_module
+import pytest
+from db.database import STANFORD_DORMS, init_db
+from fastapi.testclient import TestClient
+
+client = TestClient(main_module.app)
+
+# Pick two valid dorms dynamically so tests stay green if you edit STANFORD_DORMS
+DORM_A, DORM_B = sorted(STANFORD_DORMS)[:2]
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    """Point FastAPI at a fresh temporary SQLite database for every test."""
+    test_db = tmp_path / "test_blotto.db"
+    init_db(test_db)
+    monkeypatch.setattr(main_module, "DB_PATH", test_db)
+    return test_db
+
+
+def test_submit_bot_validation_and_duplicates():
+    valid_payload = {
+        "name": "CardinalCrusher",
+        "author": "Alice",
+        "dorm": DORM_A,
+        "code": "def play_round(state, memory):\n    return [20, 20, 20, 20, 20]",
+    }
+
+    # 1. Valid submission succeeds with 201 Created and 1200.0 starting Elo
+    resp = client.post("/api/bots", json=valid_payload)
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["name"] == "CardinalCrusher"
+    assert data["dorm"] == DORM_A
+    assert data["elo"] == 1200.0
+
+    # 2. Duplicate bot name returns 409 Conflict
+    dup = client.post("/api/bots", json=valid_payload)
+    assert dup.status_code == 409
+
+    # 3. Invalid dorm returns 400 Bad Request
+    bad_dorm = {**valid_payload, "name": "GhostBot", "dorm": "NotADorm"}
+    assert client.post("/api/bots", json=bad_dorm).status_code == 400
+
+    # 4. Unsafe AST code returns 400 Bad Request
+    bad_code = {
+        **valid_payload,
+        "name": "EvilBot",
+        "code": "import os\ndef play_round(state, memory):\n    return [20]*5",
+    }
+    assert client.post("/api/bots", json=bad_code).status_code == 400
+
+
+def test_ranked_match_updates_elo_and_leaderboards():
+    bot_a = client.post(
+        "/api/bots",
+        json={
+            "name": "TopThreeRush",
+            "author": "Alice",
+            "dorm": DORM_A,
+            "code": "def play_round(state, memory):\n    return [0, 0, 33, 33, 34]",
+        },
+    ).json()
+
+    bot_b = client.post(
+        "/api/bots",
+        json={
+            "name": "FlatTwenty",
+            "author": "Bob",
+            "dorm": DORM_B,
+            "code": "def play_round(state, memory):\n    return [20, 20, 20, 20, 20]",
+        },
+    ).json()
+
+    # Run a 20-round ranked match
+    match = client.post(
+        "/api/matches",
+        json={"bot_a_id": bot_a["id"], "bot_b_id": bot_b["id"], "rounds": 20},
+    )
+    assert match.status_code == 200
+    m = match.json()
+    assert m["winner"] == "A"
+    assert m["score_a"] == 1500
+    assert m["score_b"] == 500
+    assert m["elo_a"] == 1216.0
+    assert m["elo_b"] == 1184.0
+
+    # Individual leaderboard ranks winner #1
+    lb = client.get("/api/leaderboard").json()["bots"]
+    assert len(lb) == 2
+    assert lb[0]["name"] == "TopThreeRush"
+    assert lb[0]["wins"] == 1
+    assert lb[1]["name"] == "FlatTwenty"
+    assert lb[1]["losses"] == 1
+
+    # Dorm filter returns only that dorm's bots
+    filtered = client.get(f"/api/leaderboard?dorm={DORM_B}").json()["bots"]
+    assert len(filtered) == 1
+    assert filtered[0]["name"] == "FlatTwenty"
+
+    # Dorm leaderboard ranks winning dorm #1
+    dorms = client.get("/api/leaderboard/dorms").json()["dorms"]
+    assert dorms[0]["dorm"] == DORM_A
+    assert dorms[0]["avg_elo"] == 1216.0
+    assert dorms[0]["total_wins"] == 1
+    assert dorms[1]["dorm"] == DORM_B
+    assert dorms[1]["avg_elo"] == 1184.0
+
+
+def test_ranked_match_rejects_self_play_and_missing_bots():
+    bot = client.post(
+        "/api/bots",
+        json={
+            "name": "SoloBot",
+            "author": "Charlie",
+            "dorm": DORM_A,
+            "code": "def play_round(state, memory):\n    return [20, 20, 20, 20, 20]",
+        },
+    ).json()
+
+    self_play = client.post(
+        "/api/matches",
+        json={"bot_a_id": bot["id"], "bot_b_id": bot["id"], "rounds": 10},
+    )
+    assert self_play.status_code == 400
+
+    missing = client.post(
+        "/api/matches",
+        json={"bot_a_id": bot["id"], "bot_b_id": 99999, "rounds": 10},
+    )
+    assert missing.status_code == 404

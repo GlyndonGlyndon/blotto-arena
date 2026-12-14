@@ -1,5 +1,17 @@
 import inspect
+import sqlite3
 
+from db.database import (
+    DEFAULT_DB_PATH,
+    STANFORD_DORMS,
+    create_bot,
+    get_bot,
+    get_bot_leaderboard,
+    get_dorm_leaderboard,
+    init_db,
+    record_ranked_match,
+)
+from engine.elo import update_elo
 from engine.house_bots import HOUSE_BOTS
 from engine.sandbox import SandboxSecurityError, run_sandboxed_match, validate_bot_ast
 from fastapi import FastAPI, HTTPException
@@ -7,6 +19,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Stanford Blotto Arena API", version="0.1.0")
+DB_PATH = DEFAULT_DB_PATH
+init_db(DB_PATH)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -88,4 +103,96 @@ def simulate_match(req: SimulateMatchRequest):
         "forfeit_reason": result.forfeit_reason,
         "history_a": result.history_a,
         "history_b": result.history_b,
+    }
+
+class SubmitBotRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=40)
+    author: str = Field(..., min_length=2, max_length=40)
+    dorm: str
+    code: str
+
+
+class RankedMatchRequest(BaseModel):
+    bot_a_id: int
+    bot_b_id: int
+    rounds: int = Field(default=100, ge=1, le=200)
+
+
+@app.post("/api/bots", status_code=201)
+def submit_bot(req: SubmitBotRequest):
+    if req.dorm not in STANFORD_DORMS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid dorm '{req.dorm}'. Choose from: {sorted(STANFORD_DORMS)}",
+        )
+
+    try:
+        validate_bot_ast(req.code)
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        bot = create_bot(req.name.strip(), req.author.strip(), req.dorm, req.code, db_path=DB_PATH)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail=f"Bot name '{req.name}' is already taken.") from exc
+
+    return {
+        "id": bot["id"],
+        "name": bot["name"],
+        "author": bot["author"],
+        "dorm": bot["dorm"],
+        "elo": bot["elo"],
+    }
+
+
+@app.get("/api/leaderboard")
+def leaderboard(limit: int = 50, dorm: str | None = None):
+    return {"bots": get_bot_leaderboard(limit=limit, dorm=dorm, db_path=DB_PATH)}
+
+
+@app.get("/api/leaderboard/dorms")
+def dorm_leaderboard():
+    return {"dorms": get_dorm_leaderboard(db_path=DB_PATH)}
+
+
+@app.post("/api/matches")
+def run_ranked_match(req: RankedMatchRequest):
+    if req.bot_a_id == req.bot_b_id:
+        raise HTTPException(status_code=400, detail="A bot cannot play a ranked match against itself.")
+
+    bot_a = get_bot(req.bot_a_id, db_path=DB_PATH)
+    bot_b = get_bot(req.bot_b_id, db_path=DB_PATH)
+    if not bot_a or not bot_b:
+        raise HTTPException(status_code=404, detail="One or both bot IDs were not found.")
+
+    try:
+        result = run_sandboxed_match(bot_a["code"], bot_b["code"], total_rounds=req.rounds)
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
+
+    new_elo_a, new_elo_b = update_elo(bot_a["elo"], bot_b["elo"], result.winner)
+    match_id = record_ranked_match(
+        bot_a_id=bot_a["id"],
+        bot_b_id=bot_b["id"],
+        winner=result.winner,
+        score_a=result.score_a,
+        score_b=result.score_b,
+        rounds_played=result.rounds_played,
+        new_elo_a=new_elo_a,
+        new_elo_b=new_elo_b,
+        forfeit_by=result.forfeit_by,
+        db_path=DB_PATH,
+    )
+
+    return {
+        "match_id": match_id,
+        "winner": result.winner,
+        "score_a": result.score_a,
+        "score_b": result.score_b,
+        "rounds_played": result.rounds_played,
+        "forfeit_by": result.forfeit_by,
+        "elo_a": round(new_elo_a, 1),
+        "elo_b": round(new_elo_b, 1),
     }
