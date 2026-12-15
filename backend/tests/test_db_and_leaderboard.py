@@ -129,3 +129,56 @@ def test_ranked_match_rejects_self_play_and_missing_bots():
         json={"bot_a_id": bot["id"], "bot_b_id": 99999, "rounds": 10},
     )
     assert missing.status_code == 404
+
+
+def test_simulate_and_ranked_match_return_history_and_elo_deltas():
+    sim = client.post(
+        "/api/simulate",
+        json={
+            "code_a": "def play_round(state, memory):\n    return [0, 0, 33, 33, 34]",
+            "opponent_house_bot": "UniformBot",
+            "rounds": 10,
+        },
+    )
+    assert sim.status_code == 200
+    sim_data = sim.json()
+    assert len(sim_data["history"]) == 10
+    first = sim_data["history"][0]
+    assert first["round"] == 1
+    assert first["alloc_a"] == [0, 0, 33, 33, 34]
+    assert len(first["alloc_b"]) == 5
+    assert first["score_a"] > first["score_b"] > 0
+    assert sum(r["score_a"] for r in sim_data["history"]) == sim_data["score_a"]
+    assert sum(r["score_b"] for r in sim_data["history"]) == sim_data["score_b"]
+
+
+    dorms = client.get("/api/dorms").json()["dorms"]
+    bot_a = client.post(
+        "/api/bots",
+        json={
+            "name": "ReplayBotA",
+            "author": "Alice",
+            "dorm": dorms[0],
+            "code": "def play_round(state, memory):\n    return [0, 0, 33, 33, 34]",
+        },
+    ).json()
+    bot_b = client.post(
+        "/api/bots",
+        json={
+            "name": "ReplayBotB",
+            "author": "Bob",
+            "dorm": dorms[1],
+            "code": "def play_round(state, memory):\n    return [20, 20, 20, 20, 20]",
+        },
+    ).json()
+
+    match = client.post(
+        "/api/matches",
+        json={"bot_a_id": bot_a["id"], "bot_b_id": bot_b["id"], "rounds": 15},
+    )
+    assert match.status_code == 200
+    m = match.json()
+    assert len(m["history"]) == 15
+    assert m["elo_delta_a"] > 0
+    assert m["elo_delta_b"] < 0
+

@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import BotEditor from "@/components/BotEditor";
+import BattleDispatch from "@/components/BattleDispatch";
 import CampusMap from "@/components/CampusMap";
-import { api, BotEntry, DormEntry, MatchOutcome } from "@/lib/api";
+import { ActiveReplay, api, BotEntry, DormEntry, MatchOutcome } from "@/lib/api";
+
+const CASTLE_NAMES = ["The Oval", "Lake Lagunita", "Green Library", "Hoover Tower", "Main Quad"];
 
 const STARTER_CODE = `def play_round(state, memory):
     # [Oval (10), Lagunita (20), Green (30), Hoover (40), Main Quad (50)]
@@ -41,6 +44,46 @@ export default function BlottoArenaPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const [activeReplay, setActiveReplay] = useState<ActiveReplay | null>(null);
+  const [currentRoundIndex, setCurrentRoundIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const totalRounds = activeReplay?.history.length ?? 0;
+
+  const startReplay = useCallback((replay: ActiveReplay) => {
+    setActiveReplay(replay);
+    setCurrentRoundIndex(0);
+    setIsPlaying(replay.history.length > 1);
+  }, []);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const id = setInterval(() => {
+      setCurrentRoundIndex((i) => {
+        if (i >= totalRounds - 1) {
+          setIsPlaying(false);
+          return Math.max(0, totalRounds - 1);
+        }
+        return i + 1;
+      });
+    }, 35);
+    return () => clearInterval(id);
+  }, [isPlaying, totalRounds]);
+
+  function handleTogglePlay() {
+    if (totalRounds === 0) return;
+    if (isPlaying) {
+      setIsPlaying(false);
+    } else {
+      if (currentRoundIndex >= totalRounds - 1) setCurrentRoundIndex(0);
+      setIsPlaying(true);
+    }
+  }
+
+  function handleScrub(idx: number) {
+    setIsPlaying(false);
+    setCurrentRoundIndex(Math.max(0, Math.min(totalRounds - 1, idx)));
+  }
+
   async function refreshData() {
     try {
       const [hb, d, lb, db] = await Promise.all([
@@ -70,6 +113,7 @@ export default function BlottoArenaPage() {
     try {
       const res = await api.simulate(code, selectedHouseBot, 100);
       setSimResult(res);
+      startReplay({ ...res, mode: "simulate", botAName: "Your Bot", botBName: selectedHouseBot });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Simulation failed.");
     } finally {
@@ -101,6 +145,8 @@ export default function BlottoArenaPage() {
     try {
       const res = await api.runRankedMatch(Number(botAId), Number(botBId), 100);
       setRankedResult(res);
+      const nameOf = (id: string) => leaderboard.find((b) => b.id === Number(id))?.name ?? `Bot #${id}`;
+      startReplay({ ...res, mode: "ranked", botAName: nameOf(botAId), botBName: nameOf(botBId) });
       await refreshData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ranked match failed.");
@@ -120,7 +166,7 @@ export default function BlottoArenaPage() {
                 L&apos;Arène de Colonel Blotto
               </p>
               <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#2A1F16] sm:text-4xl">
-                Stanford Colonel Blotto Arena
+                Colonel Blotto Arena
               </h1>
               <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#5A4634]">
                 Dispatch one hundred troops across five campus citadels over one hundred rounds.
@@ -157,7 +203,25 @@ export default function BlottoArenaPage() {
         )}
 
         {/* Centerpiece: Detailed Cartographic Campus Map */}
-        <CampusMap />
+        <CampusMap
+          activeRound={activeReplay?.history[currentRoundIndex] ?? null}
+          totalRounds={totalRounds}
+          currentRoundIndex={currentRoundIndex}
+          isPlaying={isPlaying}
+          onTogglePlay={handleTogglePlay}
+          onScrub={handleScrub}
+          botAName={activeReplay?.botAName}
+          botBName={activeReplay?.botBName}
+        />
+
+        {activeReplay && (
+          <BattleDispatch
+            replay={activeReplay}
+            currentRoundIndex={currentRoundIndex}
+            onSelectRound={handleScrub}
+            castleNames={CASTLE_NAMES}
+          />
+        )}
 
         <CalligraphicDivider label="Ordre de Bataille" />
 

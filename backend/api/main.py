@@ -1,6 +1,27 @@
 import inspect
 import sqlite3
 
+# Add resolve_round to your existing import from engine.game
+from engine.game import resolve_round
+
+
+def serialize_history(result) -> list[dict]:
+    rounds = []
+    for idx, (alloc_a, alloc_b) in enumerate(
+        zip(result.history_a, result.history_b), start=1
+    ):
+        pts_a, pts_b = resolve_round(alloc_a, alloc_b)
+        rounds.append(
+            {
+                "round": idx,
+                "alloc_a": list(alloc_a),
+                "alloc_b": list(alloc_b),
+                "score_a": pts_a,
+                "score_b": pts_b,
+            }
+        )
+    return rounds
+
 from db.database import (
     DEFAULT_DB_PATH,
     STANFORD_DORMS,
@@ -103,6 +124,7 @@ def simulate_match(req: SimulateMatchRequest):
         "forfeit_reason": result.forfeit_reason,
         "history_a": result.history_a,
         "history_b": result.history_b,
+        "history": serialize_history(result),
     }
 
 class SubmitBotRequest(BaseModel):
@@ -200,4 +222,7 @@ def run_ranked_match(req: RankedMatchRequest):
         "forfeit_by": result.forfeit_by,
         "elo_a": round(new_elo_a, 1),
         "elo_b": round(new_elo_b, 1),
+        "elo_delta_a": round(new_elo_a - bot_a["elo"], 1),
+        "elo_delta_b": round(new_elo_b - bot_b["elo"], 1),
+        "history": serialize_history(result),
     }

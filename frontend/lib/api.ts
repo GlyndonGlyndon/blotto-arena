@@ -27,8 +27,12 @@ export interface MatchOutcome {
   score_b: number;
   rounds_played: number;
   forfeit_by: string | null;
+  forfeit_reason?: string | null;
   elo_a?: number;
   elo_b?: number;
+  elo_delta_a?: number;
+  elo_delta_b?: number;
+  history: RoundRecord[];
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -64,3 +68,28 @@ export const api = {
       body: JSON.stringify({ bot_a_id, bot_b_id, rounds }),
     }),
 };
+
+export interface RoundRecord {
+  round: number;
+  alloc_a: number[];
+  alloc_b: number[];
+  score_a: number;
+  score_b: number;
+}
+
+export interface ActiveReplay {
+  mode: "simulate" | "ranked";
+  botAName: string;
+  botBName: string;
+  winner: "A" | "B" | "TIE";
+  score_a: number;
+  score_b: number;
+  rounds_played: number;
+  forfeit_by?: string | null;
+  forfeit_reason?: string | null;
+  elo_a?: number;
+  elo_b?: number;
+  elo_delta_a?: number;
+  elo_delta_b?: number;
+  history: RoundRecord[];
+}

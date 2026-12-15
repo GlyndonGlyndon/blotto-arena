@@ -1,6 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import type { RoundRecord } from "@/lib/api";
+
+interface CampusMapProps {
+  activeRound?: RoundRecord | null;
+  totalRounds?: number;
+  currentRoundIndex?: number;
+  isPlaying?: boolean;
+  onTogglePlay?: () => void;
+  onScrub?: (index: number) => void;
+  botAName?: string;
+  botBName?: string;
+}
 
 interface CastleLocation {
   index: number;
@@ -71,15 +83,36 @@ const TREE_CLUSTERS: [number, number, number][] = [
   [325, 384, 10], [358, 392, 11], [616, 392, 9], [648, 396, 10],
 ];
 
+const OWNER_COLORS = { A: "#842020", B: "#1D3557", TIE: "#9A6B26" } as const;
+
 function CastleCitadel({
   castle,
   active,
   onSelect,
+  troopsA,
+  troopsB,
 }: {
   castle: CastleLocation;
   active: boolean;
   onSelect: () => void;
+  troopsA?: number;
+  troopsB?: number;
 }) {
+  const hasRound = troopsA !== undefined && troopsB !== undefined;
+  const owner: "A" | "B" | "TIE" | null = hasRound
+    ? troopsA > troopsB
+      ? "A"
+      : troopsB > troopsA
+      ? "B"
+      : "TIE"
+    : null;
+  const ownerColor = owner ? OWNER_COLORS[owner] : null;
+  const accent = ownerColor ?? (active ? "#842020" : null);
+  const fillTint = ownerColor
+    ? `${ownerColor}2B`
+    : active
+    ? "rgba(132, 32, 32, 0.16)"
+    : "rgba(148, 114, 68, 0.11)";
   return (
     <g
       transform={`translate(${castle.x}, ${castle.y})`}
@@ -90,9 +123,9 @@ function CastleCitadel({
       {/* Vauban-inspired octagonal star bastion footprint */}
       <path
         d="M0 -40 L12 -22 L34 -24 L24 -4 L42 10 L20 18 L22 38 L0 26 L-22 38 L-20 18 L-42 10 L-24 -4 L-34 -24 L-12 -22 Z"
-        fill={active ? "rgba(132, 32, 32, 0.16)" : "rgba(148, 114, 68, 0.11)"}
-        stroke={active ? "#842020" : "rgba(92, 70, 46, 0.45)"}
-        strokeWidth={active ? 1.5 : 0.9}
+        fill={fillTint}
+        stroke={accent ?? "rgba(92, 70, 46, 0.45)"}
+        strokeWidth={accent ? 1.5 : 0.9}
         strokeLinejoin="round"
       />
 
@@ -100,7 +133,7 @@ function CastleCitadel({
       <circle
         r={active ? 46 : 38}
         fill="none"
-        stroke={active ? "#842020" : "rgba(104, 80, 52, 0.28)"}
+        stroke={accent ?? "rgba(104, 80, 52, 0.28)"}
         strokeWidth={active ? 1.2 : 0.8}
         strokeDasharray="3 3"
       />
@@ -144,7 +177,7 @@ function CastleCitadel({
         <path d="M21 42 V33 C21 29.5 29 29.5 29 33 V42 Z" fill="#4B3726" />
 
         <path d="M25 10 V1" stroke="#35271A" strokeWidth="1.2" />
-        <path d="M25 1 Q32 3 38 2 L34 5.5 L38 8.5 Q32 7.5 25 8 Z" fill="#842020" />
+        <path d="M25 1 Q32 3 38 2 L34 5.5 L38 8.5 Q32 7.5 25 8 Z" fill={ownerColor ?? "#842020"} />
       </g>
 
       {/* Wax Seal Point Token */}
@@ -163,14 +196,36 @@ function CastleCitadel({
         </text>
       </g>
 
+      {/* Replay troop badge */}
+      {hasRound && (
+        <g transform="translate(0, -48)" pointerEvents="none">
+          <rect
+            x="-32"
+            y="-10"
+            width="64"
+            height="20"
+            rx="10"
+            fill="#F6EEDB"
+            fillOpacity="0.96"
+            stroke={ownerColor ?? "#9E8462"}
+            strokeWidth="1.2"
+          />
+          <text textAnchor="middle" dy="4" fontSize="11" fontWeight="700" fill="#2A1F16">
+            <tspan fill={OWNER_COLORS.A}>{troopsA}</tspan>
+            <tspan fill="#7A684E" fontWeight="400"> v </tspan>
+            <tspan fill={OWNER_COLORS.B}>{troopsB}</tspan>
+          </text>
+        </g>
+      )}
+
       {/* Widened Ribbon Scroll Nameplate */}
       <g transform="translate(0, 31)">
         <path
           d="M-68 -9 Q-72 0 -68 11 Q0 14 68 11 Q72 0 68 -9 Q0 -12 -68 -9 Z"
           fill="#F6EEDB"
           fillOpacity="0.95"
-          stroke={active ? "#842020" : "#9E8462"}
-          strokeWidth={active ? 1.3 : 1}
+          stroke={accent ?? "#9E8462"}
+          strokeWidth={accent ? 1.3 : 1}
         />
         <text
           textAnchor="middle"
@@ -186,7 +241,16 @@ function CastleCitadel({
   );
 }
 
-export default function CampusMap() {
+export default function CampusMap({
+  activeRound = null,
+  totalRounds = 0,
+  currentRoundIndex = 0,
+  isPlaying = false,
+  onTogglePlay,
+  onScrub,
+  botAName = "Bot A",
+  botBName = "Bot B",
+}: CampusMapProps = {}) {
   const [selected, setSelected] = useState<CastleLocation>(CASTLES[4]);
 
   const horizTicks = Array.from({ length: 20 }, (_, i) => i);
@@ -594,6 +658,8 @@ export default function CampusMap() {
               castle={castle}
               active={selected.index === castle.index}
               onSelect={() => setSelected(castle)}
+              troopsA={activeRound?.alloc_a[castle.index]}
+              troopsB={activeRound?.alloc_b[castle.index]}
             />
           ))}
 
@@ -645,6 +711,40 @@ export default function CampusMap() {
           </g>
         </svg>
       </div>
+
+      {/* Replay Controls */}
+      {activeRound && totalRounds > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#C4AE89] bg-[#F3E9D4]/80 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="wax-button rounded-full px-4 py-1.5 text-xs font-bold tracking-wide text-[#F6EBD4]"
+          >
+            {isPlaying
+              ? "Pause"
+              : currentRoundIndex >= totalRounds - 1
+              ? "Replay"
+              : "Play"}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, totalRounds - 1)}
+            value={currentRoundIndex}
+            onChange={(e) => onScrub?.(Number(e.target.value))}
+            aria-label="Replay round"
+            className="min-w-32 flex-1 accent-[#842020]"
+          />
+          <span className="font-mono text-xs text-[#4A3828]">
+            Round {currentRoundIndex + 1} / {totalRounds}
+          </span>
+          <span className="text-xs text-[#4A3828]">
+            <strong style={{ color: OWNER_COLORS.A }}>{botAName}: +{activeRound.score_a}</strong>
+            {" | "}
+            <strong style={{ color: OWNER_COLORS.B }}>{botBName}: +{activeRound.score_b}</strong>
+          </span>
+        </div>
+      )}
 
       {/* Caption & Quick-Select Castle Pills */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 px-1">
