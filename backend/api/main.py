@@ -118,6 +118,11 @@ class RankedMatchRequest(BaseModel):
     rounds: int = Field(default=100, ge=1, le=200)
 
 
+@app.get("/api/dorms")
+def list_dorms():
+    return {"dorms": sorted(STANFORD_DORMS)}
+
+
 @app.post("/api/bots", status_code=201)
 def submit_bot(req: SubmitBotRequest):
     if req.dorm not in STANFORD_DORMS:
