@@ -57,7 +57,7 @@ def _execute_bot(
 
     try:
         move = bot_fn(state, memory)
-    except Exception as exc: #noqa: BLE001
+    except BaseException as exc:  # noqa: BLE001 - SystemExit etc. must forfeit, not crash the match
         return None, f"Runtime exception: {type(exc).__name__}: {exc}"
 
     is_valid, err = validate_move(move)

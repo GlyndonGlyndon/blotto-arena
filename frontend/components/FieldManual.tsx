@@ -303,7 +303,23 @@ function SandboxTab() {
           <span className="font-mono text-[11px] text-[#761C1C]">{BLOCKED_CALLS.join(", ")}</span>
         </li>
         <li>
-          • Any dunder attribute access, e.g. <Code>x.__class__</Code>.
+          • Any dunder name or attribute, e.g. <Code>x.__class__</Code> or <Code>__builtins__</Code>.
+        </li>
+        <li>
+          • <Code>.format()</Code> / <Code>.format_map()</Code>: use an f-string instead, e.g.{" "}
+          <Code>f&quot;{"{score}"}&quot;</Code>.
+        </li>
+        <li>
+          • String annotations such as <Code>x: &quot;list[int]&quot;</Code>: write <Code>x: list[int]</Code>.
+        </li>
+        <li>
+          • Frame introspection (<Code>gi_frame</Code>, <Code>f_back</Code>, …) and private module
+          attributes (<Code>random._os</Code>). <Code>typing</Code> exposes only hint names like{" "}
+          <Code>Any</Code>, <Code>List</Code>, <Code>Optional</Code>.
+        </li>
+        <li>
+          • Each bot gets its own <Code>random</Code> generator: seeding or patching it never
+          affects your opponent.
         </li>
         <li>• No file or network I/O: there&apos;s no <Code>open</Code> and no <Code>os</Code>/<Code>socket</Code> imports.</li>
         <li>
