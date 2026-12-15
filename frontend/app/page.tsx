@@ -10,6 +10,24 @@ import { BOT_PRESETS, BotPreset, STARTER_CODE } from "@/lib/botTemplates";
 
 const CASTLE_NAMES = ["The Oval", "Lake Lagunita", "Green Library", "Hoover Tower", "Main Quad"];
 
+type ArenaData = {
+  houseBots: { name: string; description: string }[];
+  dorms: string[];
+  leaderboard: BotEntry[];
+  dormBoard: DormEntry[];
+};
+
+/** Fetches house bots, dorms, and both leaderboards in parallel. Pure — sets no state. */
+async function fetchArenaData(): Promise<ArenaData> {
+  const [hb, d, lb, db] = await Promise.all([
+    api.getHouseBots(),
+    api.getDorms(),
+    api.getLeaderboard(),
+    api.getDormLeaderboard(),
+  ]);
+  return { houseBots: hb.bots, dorms: d.dorms, leaderboard: lb.bots, dormBoard: db.dorms };
+}
+
 function CalligraphicDivider({ label }: { label: string }) {
   return (
     <div className="flex items-center justify-center gap-4 py-1 text-[#8A704E]" aria-hidden="true">
@@ -109,27 +127,39 @@ export default function BlottoArenaPage() {
     setPresetNotice(null);
   }
 
-  async function refreshData() {
-    try {
-      const [hb, d, lb, db] = await Promise.all([
-        api.getHouseBots(),
-        api.getDorms(),
-        api.getLeaderboard(),
-        api.getDormLeaderboard(),
-      ]);
-      setHouseBots(hb.bots);
-      setDorms(d.dorms);
-      if (d.dorms.length && !dorm) setDorm(d.dorms[0]);
-      setLeaderboard(lb.bots);
-      setDormBoard(db.dorms);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not reach the arena server.");
-    }
-  }
-
-  useEffect(() => {
-    refreshData();
+  const applyArenaData = useCallback((data: ArenaData) => {
+    setHouseBots(data.houseBots);
+    setDorms(data.dorms);
+    // Keep the student's chosen dorm across refreshes; default to the first one.
+    if (data.dorms.length) setDorm((current) => current || data.dorms[0]);
+    setLeaderboard(data.leaderboard);
+    setDormBoard(data.dormBoard);
   }, []);
+
+  const showLoadError = useCallback((err: unknown) => {
+    setErrorMsg(err instanceof Error ? err.message : "Could not reach the arena server.");
+  }, []);
+
+  const refreshData = useCallback(
+    () => fetchArenaData().then(applyArenaData, showLoadError),
+    [applyArenaData, showLoadError],
+  );
+
+  // Initial load: state is only set in the promise callbacks, and skipped after unmount.
+  useEffect(() => {
+    let cancelled = false;
+    fetchArenaData().then(
+      (data) => {
+        if (!cancelled) applyArenaData(data);
+      },
+      (err) => {
+        if (!cancelled) showLoadError(err);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [applyArenaData, showLoadError]);
 
   async function handleSimulate() {
     setLoading(true);

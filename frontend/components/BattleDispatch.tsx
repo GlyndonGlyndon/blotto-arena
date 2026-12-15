@@ -27,13 +27,14 @@ export default function BattleDispatch({
   const { history } = replay;
 
   // Cumulative score lead (positive = Bot A ahead, negative = Bot B ahead)
-  const momentumPoints = useMemo(() => {
-    let lead = 0;
-    return history.map((r) => {
-      lead += r.score_a - r.score_b;
-      return lead;
-    });
-  }, [history]);
+  const momentumPoints = useMemo(
+    () =>
+      history.reduce<number[]>((leads, r) => {
+        leads.push((leads[leads.length - 1] ?? 0) + r.score_a - r.score_b);
+        return leads;
+      }, []),
+    [history],
+  );
 
   // Per-castle averages and win rates
   const castleStats = useMemo(() => {
