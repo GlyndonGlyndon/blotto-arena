@@ -1,4 +1,6 @@
+import hashlib
 import inspect
+import secrets
 import sqlite3
 from typing import Literal
 
@@ -23,15 +25,21 @@ def serialize_history(result) -> list[dict]:
         )
     return rounds
 
+from api.rate_limit import rate_limit
 from db.database import (
+    ALL_AFFILIATIONS,
     DEFAULT_DB_PATH,
+    OPEN_AFFILIATIONS,
     STANFORD_DORMS,
     create_bot,
     get_bot,
     get_bot_leaderboard,
     get_dorm_leaderboard,
+    get_match,
     init_db,
+    public_bot,
     record_ranked_match,
+    update_bot_code,
 )
 from engine.elo import update_elo
 from engine.house_bots import HOUSE_BOTS
@@ -42,7 +50,7 @@ from engine.sandbox import (
     run_sandboxed_match,
     validate_bot_ast,
 )
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -57,7 +65,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
+
+# Per-IP limits on endpoints that spend sandbox CPU or write to the database.
+# POST and PUT /api/bots share one budget.
+simulate_limit = Depends(rate_limit(30, 60, "simulation"))
+ranked_match_limit = Depends(rate_limit(20, 60, "ranked match"))
+bot_write_limit = Depends(rate_limit(10, 60, "bot enlistment/update"))
 
 
 class ValidateCodeRequest(BaseModel):
@@ -140,7 +155,7 @@ def validate_code(req: ValidateCodeRequest):
         return {"valid": False, "error": str(exc)}
 
 
-@app.post("/api/simulate")
+@app.post("/api/simulate", dependencies=[simulate_limit])
 def simulate_match(req: SimulateMatchRequest):
     """Unranked practice match. Never writes to the matches table or touches Elo/records."""
     if req.opponent_type == "bot":
@@ -242,34 +257,87 @@ class SubmitBotRequest(BaseModel):
     code: str
 
 
+class UpdateBotRequest(BaseModel):
+    code: str
+    commander_key: str = Field(default="", max_length=64)
+    reset_elo: bool = False
+
+
+# Commander Keys: BLOTTO-XXXX-XXXX-XXXX from an unambiguous alphabet (no 0/O, 1/I/L).
+# 12 symbols of 32 = 60 bits of entropy; only the SHA-256 hash is stored.
+_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_KEY_GROUPS = 3
+_KEY_GROUP_LEN = 4
+
+
+def generate_commander_key() -> str:
+    groups = (
+        "".join(secrets.choice(_KEY_ALPHABET) for _ in range(_KEY_GROUP_LEN)) for _ in range(_KEY_GROUPS)
+    )
+    return "BLOTTO-" + "-".join(groups)
+
+
+def hash_commander_key(key: str) -> str:
+    # Normalize so pasted keys with stray spaces or lowercase still match.
+    return hashlib.sha256(key.strip().upper().encode()).hexdigest()
+
+
+def _verify_commander_key(bot: dict, key: str) -> bool:
+    stored = bot.get("commander_key_hash")
+    if not stored or not key.strip():
+        return False  # bots enlisted before Commander Keys can't be updated in place
+    return secrets.compare_digest(hash_commander_key(key), stored)
+
+
+def _check_bot_code(code: str) -> None:
+    """Same sandbox validation for enlisting and updating: AST rules plus a load check."""
+    try:
+        check_bot_loads(code, label="Your bot")
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
+
+
 class RankedMatchRequest(BaseModel):
     bot_a_id: int
     bot_b_id: int
     rounds: int = Field(default=100, ge=1, le=200)
 
 
+def _affiliation_order() -> list[str]:
+    return sorted(STANFORD_DORMS) + OPEN_AFFILIATIONS
+
+
 @app.get("/api/dorms")
 def list_dorms():
-    return {"dorms": sorted(STANFORD_DORMS)}
+    return {
+        "dorms": _affiliation_order(),
+        "stanford_dorms": sorted(STANFORD_DORMS),
+        "open_affiliations": OPEN_AFFILIATIONS,
+    }
 
 
-@app.post("/api/bots", status_code=201)
+@app.post("/api/bots", status_code=201, dependencies=[bot_write_limit])
 def submit_bot(req: SubmitBotRequest):
-    if req.dorm not in STANFORD_DORMS:
+    if req.dorm not in ALL_AFFILIATIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid dorm '{req.dorm}'. Choose from: {sorted(STANFORD_DORMS)}",
+            detail=f"Invalid affiliation '{req.dorm}'. Choose from: {_affiliation_order()}",
         )
 
-    try:
-        check_bot_loads(req.code, label="Your bot")
-    except SandboxSecurityError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(status_code=408, detail=str(exc)) from exc
+    _check_bot_code(req.code)
 
+    commander_key = generate_commander_key()
     try:
-        bot = create_bot(req.name.strip(), req.author.strip(), req.dorm, req.code, db_path=DB_PATH)
+        bot = create_bot(
+            req.name.strip(),
+            req.author.strip(),
+            req.dorm,
+            req.code,
+            db_path=DB_PATH,
+            commander_key_hash=hash_commander_key(commander_key),
+        )
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail=f"Bot name '{req.name}' is already taken.") from exc
 
@@ -279,7 +347,26 @@ def submit_bot(req: SubmitBotRequest):
         "author": bot["author"],
         "dorm": bot["dorm"],
         "elo": bot["elo"],
+        # Shown exactly once; only its hash is stored.
+        "commander_key": commander_key,
     }
+
+
+@app.put("/api/bots/{bot_id}", dependencies=[bot_write_limit])
+def update_bot(bot_id: int, req: UpdateBotRequest):
+    bot = get_bot(bot_id, db_path=DB_PATH)
+    if not bot:
+        raise HTTPException(status_code=404, detail=f"No enlisted bot found with ID {bot_id}.")
+    # Authenticate before spending sandbox CPU on the new code.
+    if not _verify_commander_key(bot, req.commander_key):
+        raise HTTPException(status_code=403, detail="Invalid Commander Key.")
+
+    _check_bot_code(req.code)
+
+    updated = update_bot_code(bot_id, req.code, reset_elo=req.reset_elo, db_path=DB_PATH)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"No enlisted bot found with ID {bot_id}.")
+    return {**public_bot(updated), "elo_reset": req.reset_elo}
 
 
 @app.get("/api/leaderboard")
@@ -292,7 +379,7 @@ def dorm_leaderboard():
     return {"dorms": get_dorm_leaderboard(db_path=DB_PATH)}
 
 
-@app.post("/api/matches")
+@app.post("/api/matches", dependencies=[ranked_match_limit])
 def run_ranked_match(req: RankedMatchRequest):
     if req.bot_a_id == req.bot_b_id:
         raise HTTPException(status_code=400, detail="A bot cannot play a ranked match against itself.")
@@ -315,6 +402,9 @@ def run_ranked_match(req: RankedMatchRequest):
         raise HTTPException(status_code=408, detail=str(exc)) from exc
 
     new_elo_a, new_elo_b = update_elo(bot_a["elo"], bot_b["elo"], result.winner)
+    elo_delta_a = round(new_elo_a - bot_a["elo"], 1)
+    elo_delta_b = round(new_elo_b - bot_b["elo"], 1)
+    history = serialize_history(result)
     match_id = record_ranked_match(
         bot_a_id=bot_a["id"],
         bot_b_id=bot_b["id"],
@@ -326,6 +416,9 @@ def run_ranked_match(req: RankedMatchRequest):
         new_elo_b=new_elo_b,
         forfeit_by=result.forfeit_by,
         db_path=DB_PATH,
+        history=history,
+        elo_delta_a=elo_delta_a,
+        elo_delta_b=elo_delta_b,
     )
 
     return {
@@ -337,7 +430,16 @@ def run_ranked_match(req: RankedMatchRequest):
         "forfeit_by": result.forfeit_by,
         "elo_a": round(new_elo_a, 1),
         "elo_b": round(new_elo_b, 1),
-        "elo_delta_a": round(new_elo_a - bot_a["elo"], 1),
-        "elo_delta_b": round(new_elo_b - bot_b["elo"], 1),
-        "history": serialize_history(result),
+        "elo_delta_a": elo_delta_a,
+        "elo_delta_b": elo_delta_b,
+        "history": history,
     }
+
+
+@app.get("/api/matches/{match_id}")
+def get_match_replay(match_id: int):
+    """Public replay of a ranked match, for shareable /match/{id} links. Never includes bot code."""
+    match = get_match(match_id, db_path=DB_PATH)
+    if not match:
+        raise HTTPException(status_code=404, detail=f"No ranked match found with ID {match_id}.")
+    return match

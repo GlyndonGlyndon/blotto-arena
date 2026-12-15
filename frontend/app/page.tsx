@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BotEditor from "@/components/BotEditor";
 import BattleDispatch from "@/components/BattleDispatch";
 import CampusMap from "@/components/CampusMap";
+import EnlistmentFolio from "@/components/EnlistmentFolio";
 import FieldManual from "@/components/FieldManual";
 import GauntletTracker, { recordGauntletVictory } from "@/components/GauntletTracker";
 import { ActiveReplay, api, BotEntry, DormEntry, HouseBot, MatchOutcome, SparOpponent } from "@/lib/api";
 import { BOT_PRESETS, BotPreset, STARTER_CODE } from "@/lib/botTemplates";
+import { useReplayPlayer } from "@/lib/useReplayPlayer";
 
 const CASTLE_NAMES = ["The Oval", "Lake Lagunita", "Green Library", "Hoover Tower", "Main Quad"];
 
@@ -15,7 +17,8 @@ const DEFAULT_OPPONENT: SparOpponent = { type: "house", id: "UniformBot" };
 
 type ArenaData = {
   houseBots: HouseBot[];
-  dorms: string[];
+  stanfordDorms: string[];
+  openAffiliations: string[];
   leaderboard: BotEntry[];
   dormBoard: DormEntry[];
 };
@@ -28,7 +31,13 @@ async function fetchArenaData(): Promise<ArenaData> {
     api.getLeaderboard(),
     api.getDormLeaderboard(),
   ]);
-  return { houseBots: hb.bots, dorms: d.dorms, leaderboard: lb.bots, dormBoard: db.dorms };
+  return {
+    houseBots: hb.bots,
+    stanfordDorms: d.stanford_dorms,
+    openAffiliations: d.open_affiliations,
+    leaderboard: lb.bots,
+    dormBoard: db.dorms,
+  };
 }
 
 function CalligraphicDivider({ label }: { label: string }) {
@@ -57,13 +66,10 @@ export default function BlottoArenaPage() {
   const [sparFlash, setSparFlash] = useState(false);
   const workshopRef = useRef<HTMLDivElement>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [dorms, setDorms] = useState<string[]>([]);
+  const [stanfordDorms, setStanfordDorms] = useState<string[]>([]);
+  const [openAffiliations, setOpenAffiliations] = useState<string[]>([]);
   const [leaderboard, setLeaderboard] = useState<BotEntry[]>([]);
   const [dormBoard, setDormBoard] = useState<DormEntry[]>([]);
-
-  const [botName, setBotName] = useState("");
-  const [author, setAuthor] = useState("");
-  const [dorm, setDorm] = useState("");
 
   const [botAId, setBotAId] = useState<string>("");
   const [botBId, setBotBId] = useState<string>("");
@@ -75,44 +81,22 @@ export default function BlottoArenaPage() {
   const [loading, setLoading] = useState(false);
 
   const [activeReplay, setActiveReplay] = useState<ActiveReplay | null>(null);
-  const [currentRoundIndex, setCurrentRoundIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
   const totalRounds = activeReplay?.history.length ?? 0;
+  const {
+    currentRoundIndex,
+    isPlaying,
+    restart: restartPlayer,
+    togglePlay: handleTogglePlay,
+    scrub: handleScrub,
+  } = useReplayPlayer(totalRounds);
 
-  const startReplay = useCallback((replay: ActiveReplay) => {
-    setActiveReplay(replay);
-    setCurrentRoundIndex(0);
-    setIsPlaying(replay.history.length > 1);
-  }, []);
-
-  useEffect(() => {
-    if (!isPlaying) return;
-    const id = setInterval(() => {
-      setCurrentRoundIndex((i) => {
-        if (i >= totalRounds - 1) {
-          setIsPlaying(false);
-          return Math.max(0, totalRounds - 1);
-        }
-        return i + 1;
-      });
-    }, 35);
-    return () => clearInterval(id);
-  }, [isPlaying, totalRounds]);
-
-  function handleTogglePlay() {
-    if (totalRounds === 0) return;
-    if (isPlaying) {
-      setIsPlaying(false);
-    } else {
-      if (currentRoundIndex >= totalRounds - 1) setCurrentRoundIndex(0);
-      setIsPlaying(true);
-    }
-  }
-
-  function handleScrub(idx: number) {
-    setIsPlaying(false);
-    setCurrentRoundIndex(Math.max(0, Math.min(totalRounds - 1, idx)));
-  }
+  const startReplay = useCallback(
+    (replay: ActiveReplay) => {
+      setActiveReplay(replay);
+      restartPlayer(replay.history.length);
+    },
+    [restartPlayer],
+  );
 
   function handleCodeChange(next: string) {
     setCode(next);
@@ -136,9 +120,8 @@ export default function BlottoArenaPage() {
 
   const applyArenaData = useCallback((data: ArenaData) => {
     setHouseBots(data.houseBots);
-    setDorms(data.dorms);
-    // Keep the student's chosen dorm across refreshes; default to the first one.
-    if (data.dorms.length) setDorm((current) => current || data.dorms[0]);
+    setStanfordDorms(data.stanfordDorms);
+    setOpenAffiliations(data.openAffiliations);
     setLeaderboard(data.leaderboard);
     // Keep a blind-spar target's displayed Elo current after ranked matches.
     setOpponent((cur) => {
@@ -222,21 +205,15 @@ export default function BlottoArenaPage() {
 
   const opponentValue = `${opponent.type}:${opponent.id}`;
 
-  async function handleSubmitBot(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
+  async function handleEnlistmentSuccess(message: string) {
     setErrorMsg(null);
+    setStatusMsg(message);
+    await refreshData();
+  }
+
+  function handleEnlistmentError(message: string) {
     setStatusMsg(null);
-    try {
-      const created = await api.submitBot(botName, author, dorm, code);
-      setStatusMsg(`Enlisted "${created.name}" for ${created.dorm} at ${created.elo} Elo.`);
-      setBotName("");
-      await refreshData();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Submission failed.");
-    } finally {
-      setLoading(false);
-    }
+    setErrorMsg(message);
   }
 
   async function handleRankedMatch() {
@@ -247,7 +224,13 @@ export default function BlottoArenaPage() {
       const res = await api.runRankedMatch(Number(botAId), Number(botBId), 100);
       setRankedResult(res);
       const nameOf = (id: string) => leaderboard.find((b) => b.id === Number(id))?.name ?? `Bot #${id}`;
-      startReplay({ ...res, mode: "ranked", botAName: nameOf(botAId), botBName: nameOf(botBId) });
+      startReplay({
+        ...res,
+        mode: "ranked",
+        matchId: res.match_id,
+        botAName: nameOf(botAId),
+        botBName: nameOf(botBId),
+      });
       await refreshData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Ranked match failed.");
@@ -272,7 +255,7 @@ export default function BlottoArenaPage() {
               <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#5A4634]">
                 Dispatch one hundred troops across five campus citadels over one hundred rounds.
                 Compose your Python doctrine below, test it against house commanders, and enlist
-                your regiment for your Stanford dorm.
+                your regiment for your Stanford dorm or open affiliation.
               </p>
             </div>
 
@@ -525,84 +508,14 @@ export default function BlottoArenaPage() {
           </div>
 
           {/* Enlistment Folio */}
-          <form
-            onSubmit={handleSubmitBot}
-            className={`parchment-folio ${
-              manualOpen ? "lg:col-span-12" : "lg:col-span-4"
-            } flex flex-col justify-between rounded-[28px] p-6`}
-          >
-            <div className="space-y-4">
-              <div className="border-b border-[#D5C2A1] pb-3">
-                <p className="font-script text-3xl leading-none text-[#842020]">Enrôlement</p>
-                <h2 className="mt-1 text-lg font-bold text-[#2A1F16]">Enlist a Ranked Bot</h2>
-              </div>
-
-              <div
-                className={
-                  manualOpen ? "space-y-4 lg:grid lg:grid-cols-3 lg:gap-4 lg:space-y-0" : "space-y-4"
-                }
-              >
-
-              <div>
-                <label htmlFor="bot-name" className="mb-1 block text-xs italic text-[#5A4634]">
-                  Regiment / Bot Name
-                </label>
-                <input
-                  id="bot-name"
-                  required
-                  minLength={2}
-                  maxLength={40}
-                  value={botName}
-                  onChange={(e) => setBotName(e.target.value)}
-                  placeholder="CardinalCrusher"
-                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] placeholder:text-[#9A856B] focus:border-[#842020] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="bot-author" className="mb-1 block text-xs italic text-[#5A4634]">
-                  Commander / SUNet
-                </label>
-                <input
-                  id="bot-author"
-                  required
-                  minLength={2}
-                  maxLength={40}
-                  value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Your Name"
-                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] placeholder:text-[#9A856B] focus:border-[#842020] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="bot-dorm" className="mb-1 block text-xs italic text-[#5A4634]">
-                  Dorm / Residence
-                </label>
-                <select
-                  id="bot-dorm"
-                  value={dorm}
-                  onChange={(e) => setDorm(e.target.value)}
-                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] focus:border-[#842020] focus:outline-none"
-                >
-                  {dorms.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="prussian-button mt-6 w-full rounded-full py-2.5 text-xs font-bold tracking-wide text-[#F6EBD4] transition disabled:opacity-50"
-            >
-              Seal &amp; Submit to Arena
-            </button>
-          </form>
+          <EnlistmentFolio
+            code={code}
+            stanfordDorms={stanfordDorms}
+            openAffiliations={openAffiliations}
+            wide={manualOpen}
+            onSuccess={handleEnlistmentSuccess}
+            onError={handleEnlistmentError}
+          />
         </section>
 
         {/* Ranked Engagement Strip */}
@@ -742,7 +655,7 @@ export default function BlottoArenaPage() {
                 <span className="font-script block text-3xl leading-none text-[#293F52]">
                   Résidences
                 </span>
-                <h2 className="mt-0.5 text-lg font-bold text-[#2A1F16]">Dorm Standings</h2>
+                <h2 className="mt-0.5 text-lg font-bold text-[#2A1F16]">Dorm &amp; Affiliation Standings</h2>
               </div>
               <span className="text-xs italic text-[#6D5640]">Average Elo</span>
             </div>

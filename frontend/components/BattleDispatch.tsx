@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveReplay } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 
 const CASTLE_NAMES = [
   "Citadel I",
@@ -25,6 +26,23 @@ export default function BattleDispatch({
   castleNames = CASTLE_NAMES,
 }: BattleDispatchProps) {
   const { history } = replay;
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+  const shareable = replay.mode === "ranked" && replay.matchId !== undefined;
+
+  async function handleCopyLink() {
+    if (replay.matchId === undefined) return;
+    const ok = await copyText(`${window.location.origin}/match/${replay.matchId}`);
+    setCopyState(ok ? "copied" : "failed");
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyState("idle"), 2200);
+  }
 
   // Cumulative score lead (positive = Bot A ahead, negative = Bot B ahead)
   const momentumPoints = useMemo(
@@ -155,11 +173,33 @@ export default function BattleDispatch({
           </p>
         </div>
 
+        <div className="flex items-center gap-4">
+        {shareable && (
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="flex items-center gap-1.5 rounded-full border border-[#842020] bg-[#FBF7EB] px-3.5 py-1.5 text-xs font-bold tracking-wide text-[#842020] transition hover:bg-[#842020] hover:text-[#F6EBD4]"
+            >
+              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 013.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 01-3.5-3.5L5.5 8" />
+              </svg>
+              {copyState === "copied" ? "Link Copied!" : "Copy Dispatch Link"}
+            </button>
+            <span role="status" className="font-mono text-[10px] text-[#6D5640]">
+              {copyState === "failed"
+                ? `Copy blocked — share /match/${replay.matchId}`
+                : `Match #${replay.matchId}`}
+            </span>
+          </div>
+        )}
+
         {/* Wax Seal */}
         <div
           className={`flex h-16 w-16 shrink-0 -rotate-6 items-center justify-center rounded-full border-4 ${sealBg} text-[#f7f0dc] shadow-inner transition-transform duration-300`}
         >
           <span className="text-[9px] font-bold tracking-[0.14em]">{sealText}</span>
+        </div>
         </div>
       </div>
 
