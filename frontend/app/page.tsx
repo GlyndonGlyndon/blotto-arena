@@ -4,14 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import BotEditor from "@/components/BotEditor";
 import BattleDispatch from "@/components/BattleDispatch";
 import CampusMap from "@/components/CampusMap";
+import FieldManual from "@/components/FieldManual";
 import { ActiveReplay, api, BotEntry, DormEntry, MatchOutcome } from "@/lib/api";
+import { BOT_PRESETS, BotPreset, STARTER_CODE } from "@/lib/botTemplates";
 
 const CASTLE_NAMES = ["The Oval", "Lake Lagunita", "Green Library", "Hoover Tower", "Main Quad"];
-
-const STARTER_CODE = `def play_round(state, memory):
-    # [Oval (10), Lagunita (20), Green (30), Hoover (40), Main Quad (50)]
-    return [0, 0, 33, 33, 34]
-`;
 
 function CalligraphicDivider({ label }: { label: string }) {
   return (
@@ -25,6 +22,14 @@ function CalligraphicDivider({ label }: { label: string }) {
 
 export default function BlottoArenaPage() {
   const [code, setCode] = useState(STARTER_CODE);
+  // Last template loaded into the editor; edits beyond it count as an unsaved draft.
+  const [baselineCode, setBaselineCode] = useState(STARTER_CODE);
+  const [presetNotice, setPresetNotice] = useState<{
+    name: string;
+    code: string;
+    previousDraft: string | null;
+  } | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
   const [houseBots, setHouseBots] = useState<{ name: string; description: string }[]>([]);
   const [selectedHouseBot, setSelectedHouseBot] = useState("UniformBot");
   const [dorms, setDorms] = useState<string[]>([]);
@@ -82,6 +87,26 @@ export default function BlottoArenaPage() {
   function handleScrub(idx: number) {
     setIsPlaying(false);
     setCurrentRoundIndex(Math.max(0, Math.min(totalRounds - 1, idx)));
+  }
+
+  function handleCodeChange(next: string) {
+    setCode(next);
+    // Once the student edits the loaded preset, the "Loaded / Undo" notice is stale.
+    if (presetNotice && next !== presetNotice.code) setPresetNotice(null);
+  }
+
+  function handleLoadPreset(preset: BotPreset) {
+    if (code === preset.code) return;
+    const hasDraft = code !== baselineCode;
+    setPresetNotice({ name: preset.name, code: preset.code, previousDraft: hasDraft ? code : null });
+    setBaselineCode(preset.code);
+    setCode(preset.code);
+  }
+
+  function handleUndoPreset() {
+    if (!presetNotice?.previousDraft) return;
+    setCode(presetNotice.previousDraft);
+    setPresetNotice(null);
   }
 
   async function refreshData() {
@@ -227,20 +252,101 @@ export default function BlottoArenaPage() {
 
         {/* Strategy Desk + Enlistment Folio */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-8 space-y-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+          <div className={`${manualOpen ? "lg:col-span-12" : "lg:col-span-8"} space-y-4`}>
+            <div className="flex flex-wrap items-end justify-between gap-2 px-1">
               <div>
                 <span className="font-script text-3xl leading-none text-[#842020]">
                   Doctrine
                 </span>
                 <h2 className="text-lg font-bold text-[#2A1F16]">Draft Your Strategy</h2>
               </div>
-              <span className="text-xs italic text-[#6D5640]">
-                Must define play_round(state, memory)
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="hidden text-xs italic text-[#6D5640] sm:inline">
+                  Must define play_round(state, memory)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setManualOpen((o) => !o)}
+                  aria-expanded={manualOpen}
+                  aria-controls="field-manual"
+                  className={`flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-bold tracking-wide shadow-xs transition ${
+                    manualOpen
+                      ? "border-[#842020] bg-[#842020] text-[#F6EBD4] hover:bg-[#6E1A1A]"
+                      : "border-[#B09670] bg-[#F3E9D4] text-[#4A3828] hover:bg-[#E6D7BA]"
+                  }`}
+                >
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                    <path d="M8 3.5C6.5 2.4 4.3 2 1.75 2.25v10C4.3 12 6.5 12.4 8 13.5c1.5-1.1 3.7-1.5 6.25-1.25v-10C11.7 2 9.5 2.4 8 3.5z" strokeLinejoin="round" />
+                    <path d="M8 3.5v10" />
+                  </svg>
+                  {manualOpen ? "Close Field Manual" : "Field Manual"}
+                </button>
+              </div>
             </div>
 
-            <BotEditor value={code} onChange={setCode} />
+            {/* Example Bot Presets */}
+            <div className="space-y-2 px-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs italic text-[#5A4634]">Load an example:</span>
+                {BOT_PRESETS.map((p) => {
+                  const active = code === p.code;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.tagline}
+                      onClick={() => handleLoadPreset(p)}
+                      aria-pressed={active}
+                      className={`rounded-full border px-3 py-1 text-xs transition ${
+                        active
+                          ? "border-[#842020] bg-[#F2DFDA] font-bold text-[#842020]"
+                          : "border-[#BFA883] bg-[#FBF7EB] text-[#4A3828] hover:border-[#842020] hover:text-[#842020]"
+                      }`}
+                    >
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+              {presetNotice && (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[#D6C7A5] bg-[#FBF7EB]/80 px-3 py-1.5 text-xs text-[#3E2F22]"
+                >
+                  <span>
+                    Loaded <strong className="text-[#842020]">{presetNotice.name}</strong>.
+                    Press <em>Test 100 Rounds</em> to see it march.
+                  </span>
+                  {presetNotice.previousDraft !== null && (
+                    <button
+                      type="button"
+                      onClick={handleUndoPreset}
+                      className="font-bold text-[#1D3557] underline decoration-dotted underline-offset-2 hover:text-[#842020]"
+                    >
+                      Undo: restore my draft
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div
+              className={
+                manualOpen
+                  ? "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)]"
+                  : undefined
+              }
+            >
+              <BotEditor value={code} onChange={handleCodeChange} />
+              {manualOpen && (
+                // On desktop the manual is pinned to the editor's height and scrolls internally.
+                <div id="field-manual" className="relative">
+                  <div className="lg:absolute lg:inset-0">
+                    <FieldManual onClose={() => setManualOpen(false)} />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Sparring Bar */}
             <div className="parchment-folio flex flex-wrap items-center justify-between gap-4 rounded-[24px] px-5 py-4">
@@ -288,13 +394,21 @@ export default function BlottoArenaPage() {
           {/* Enlistment Folio */}
           <form
             onSubmit={handleSubmitBot}
-            className="parchment-folio lg:col-span-4 flex flex-col justify-between rounded-[28px] p-6"
+            className={`parchment-folio ${
+              manualOpen ? "lg:col-span-12" : "lg:col-span-4"
+            } flex flex-col justify-between rounded-[28px] p-6`}
           >
             <div className="space-y-4">
               <div className="border-b border-[#D5C2A1] pb-3">
                 <p className="font-script text-3xl leading-none text-[#842020]">Enrôlement</p>
                 <h2 className="mt-1 text-lg font-bold text-[#2A1F16]">Enlist a Ranked Bot</h2>
               </div>
+
+              <div
+                className={
+                  manualOpen ? "space-y-4 lg:grid lg:grid-cols-3 lg:gap-4 lg:space-y-0" : "space-y-4"
+                }
+              >
 
               <div>
                 <label htmlFor="bot-name" className="mb-1 block text-xs italic text-[#5A4634]">
@@ -344,6 +458,7 @@ export default function BlottoArenaPage() {
                     </option>
                   ))}
                 </select>
+              </div>
               </div>
             </div>
 
