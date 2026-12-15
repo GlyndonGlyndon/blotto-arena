@@ -105,6 +105,10 @@ export default function BattleDispatch({
       ? "bg-[#1d3557] border-[#102036]"
       : "bg-[#6b5b45] border-[#423728]";
 
+  // Simulations never carry Elo deltas; show a badge where ranked matches show delta pills.
+  const isUnranked =
+    replay.mode !== "ranked" && replay.elo_delta_a === undefined && replay.elo_delta_b === undefined;
+
   const formatDelta = (d?: number) => {
     if (d === undefined) return null;
     const sign = d > 0 ? "+" : "";
@@ -118,7 +122,11 @@ export default function BattleDispatch({
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#d6c7a5] pb-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a684e]">
-            {replay.mode === "ranked" ? "Official Ranked Field Dispatch" : "Sparring Field Dispatch"}
+            {replay.mode === "ranked"
+              ? "Official Ranked Field Dispatch"
+              : replay.blindSpar
+              ? "Blind Sparring Field Dispatch"
+              : "Sparring Field Dispatch"}
           </p>
           <h3 className="mt-1 font-serif text-xl font-bold">
             <span className="text-[#8b1e24]">{replay.botAName}</span>
@@ -126,6 +134,14 @@ export default function BattleDispatch({
             <span className="mx-2 text-sm font-normal text-[#7a684e]">vs.</span>
             <span className="text-[#1d3557]">{replay.botBName}</span>
             {formatDelta(replay.elo_delta_b)}
+            {isUnranked && (
+              <span
+                title="Practice match: no Elo or win/loss record changes"
+                className="ml-3 inline-block -translate-y-0.5 rounded-sm border border-dashed border-[#9A6B26] bg-[#FBF7EB] px-2 py-0.5 align-middle font-mono text-[10px] font-bold tracking-[0.18em] text-[#9A6B26]"
+              >
+                UNRANKED SPAR
+              </span>
+            )}
           </h3>
           <p className="mt-1 text-sm text-[#5c4d3c]">
             Final Score: <strong className="text-[#8b1e24]">{replay.score_a}</strong> –{" "}

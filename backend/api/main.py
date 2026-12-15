@@ -1,5 +1,6 @@
 import inspect
 import sqlite3
+from typing import Literal
 
 # Add resolve_round to your existing import from engine.game
 from engine.game import resolve_round
@@ -34,7 +35,13 @@ from db.database import (
 )
 from engine.elo import update_elo
 from engine.house_bots import HOUSE_BOTS
-from engine.sandbox import SandboxSecurityError, check_bot_loads, run_sandboxed_match
+from engine.sandbox import (
+    BotLoadError,
+    SandboxSecurityError,
+    check_bot_loads,
+    run_sandboxed_match,
+    validate_bot_ast,
+)
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -65,6 +72,40 @@ class SimulateMatchRequest(BaseModel):
     )
     code_b: str | None = Field(default=None, description="Optional custom opponent bot code")
     rounds: int = Field(default=100, ge=1, le=200)
+    opponent_type: Literal["house", "bot"] = Field(
+        default="house",
+        description="'house' for a built-in commander, 'bot' for an unranked blind spar vs. an enlisted bot",
+    )
+    opponent_id: str | int | None = Field(
+        default=None,
+        description="House bot name (opponent_type='house') or enlisted bot ID (opponent_type='bot')",
+    )
+
+
+ENLISTED_LABEL = "Enlisted bot"
+BLIND_SPAR_HIDDEN = "details hidden in blind sparring"
+
+
+def _redact_enlisted_forfeit(forfeit_by: str | None, reason: str | None) -> str | None:
+    """Hides the enlisted bot's runtime error text, which could reveal its internals."""
+    if forfeit_by == "B":
+        return f"Enlisted bot forfeited ({BLIND_SPAR_HIDDEN})."
+    if forfeit_by == "BOTH" and reason:
+        own = reason.split(" | B: ", 1)[0]
+        return f"{own} | B: Enlisted bot also forfeited ({BLIND_SPAR_HIDDEN})."
+    return reason
+
+
+def _lookup_enlisted_opponent(opponent_id: str | int | None) -> dict:
+    try:
+        bot_id = int(opponent_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        bot = None
+    else:
+        bot = get_bot(bot_id, db_path=DB_PATH)
+    if not bot:
+        raise HTTPException(status_code=404, detail=f"No enlisted bot found with ID '{opponent_id}'.")
+    return bot
 
 
 def _house_bot_to_source(bot_name: str) -> str:
@@ -101,12 +142,19 @@ def validate_code(req: ValidateCodeRequest):
 
 @app.post("/api/simulate")
 def simulate_match(req: SimulateMatchRequest):
+    """Unranked practice match. Never writes to the matches table or touches Elo/records."""
+    if req.opponent_type == "bot":
+        return _blind_spar(req)
+
+    house_name = req.opponent_id if req.opponent_id is not None else req.opponent_house_bot
     if req.code_b:
         code_b = req.code_b
-    elif req.opponent_house_bot in HOUSE_BOTS:
-        code_b = _house_bot_to_source(req.opponent_house_bot)
+        opponent_name = "Custom bot"
+    elif isinstance(house_name, str) and house_name in HOUSE_BOTS:
+        code_b = _house_bot_to_source(house_name)
+        opponent_name = house_name
     else:
-        raise HTTPException(status_code=400, detail=f"Unknown house bot '{req.opponent_house_bot}'.")
+        raise HTTPException(status_code=400, detail=f"Unknown house bot '{house_name}'.")
 
     try:
         result = run_sandboxed_match(
@@ -117,16 +165,74 @@ def simulate_match(req: SimulateMatchRequest):
     except TimeoutError as exc:
         raise HTTPException(status_code=408, detail=str(exc)) from exc
 
+    return _simulate_response(result, "house", opponent_name, result.forfeit_reason)
+
+
+def _blind_spar(req: SimulateMatchRequest) -> dict:
+    """Draft code (A) vs. an enlisted bot's stored code (B). The stored code never leaves the server."""
+    opponent = _lookup_enlisted_opponent(req.opponent_id)
+    unavailable = HTTPException(
+        status_code=409,
+        detail=(
+            f"Enlisted bot '{opponent['name']}' cannot be loaded under the current sandbox rules; "
+            "choose another opponent."
+        ),
+    )
+
+    # Check the student's draft first so their own errors are reported in full.
+    try:
+        validate_bot_ast(req.code_a)
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        validate_bot_ast(opponent["code"])
+    except SandboxSecurityError:
+        raise unavailable from None
+
+    try:
+        result = run_sandboxed_match(
+            req.code_a, opponent["code"], total_rounds=req.rounds, labels=("Your bot", ENLISTED_LABEL)
+        )
+    except BotLoadError as exc:
+        if str(exc).startswith(ENLISTED_LABEL):
+            raise unavailable from None
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
+    except RuntimeError:
+        raise HTTPException(status_code=500, detail="Sandbox execution failed.") from None
+
+    response = _simulate_response(
+        result,
+        "bot",
+        opponent["name"],
+        _redact_enlisted_forfeit(result.forfeit_by, result.forfeit_reason),
+    )
+    response["opponent"] = {
+        "id": opponent["id"],
+        "name": opponent["name"],
+        "dorm": opponent["dorm"],
+        "elo": round(opponent["elo"], 1),
+    }
+    return response
+
+
+def _simulate_response(result, opponent_type: str, opponent_name: str, forfeit_reason: str | None) -> dict:
     return {
         "winner": result.winner,
         "score_a": result.score_a,
         "score_b": result.score_b,
         "rounds_played": result.rounds_played,
         "forfeit_by": result.forfeit_by,
-        "forfeit_reason": result.forfeit_reason,
+        "forfeit_reason": forfeit_reason,
         "history_a": result.history_a,
         "history_b": result.history_b,
         "history": serialize_history(result),
+        "ranked": False,
+        "opponent_type": opponent_type,
+        "opponent_name": opponent_name,
     }
 
 class SubmitBotRequest(BaseModel):

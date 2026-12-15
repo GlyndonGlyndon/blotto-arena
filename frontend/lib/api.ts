@@ -21,6 +21,16 @@ export interface DormEntry {
   total_ties: number;
 }
 
+export interface HouseBot {
+  name: string;
+  description: string;
+}
+
+/** Who the Workshop spars against: a built-in house commander or an enlisted bot (blind spar). */
+export type SparOpponent =
+  | { type: "house"; id: string }
+  | { type: "bot"; id: number; name: string; dorm: string; elo: number };
+
 export interface MatchOutcome {
   winner: "A" | "B" | "TIE";
   score_a: number;
@@ -33,6 +43,12 @@ export interface MatchOutcome {
   elo_delta_a?: number;
   elo_delta_b?: number;
   history: RoundRecord[];
+  /** Present on /api/simulate responses, which are always unranked. */
+  ranked?: boolean;
+  opponent_type?: "house" | "bot";
+  opponent_name?: string;
+  /** Public profile of the enlisted opponent in a blind spar (never its code). */
+  opponent?: { id: number; name: string; dorm: string; elo: number };
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -48,14 +64,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getHouseBots: () => request<{ bots: { name: string; description: string }[] }>("/api/house-bots"),
+  getHouseBots: () => request<{ bots: HouseBot[] }>("/api/house-bots"),
   getDorms: () => request<{ dorms: string[] }>("/api/dorms"),
   getLeaderboard: () => request<{ bots: BotEntry[] }>("/api/leaderboard"),
   getDormLeaderboard: () => request<{ dorms: DormEntry[] }>("/api/leaderboard/dorms"),
-  simulate: (code_a: string, opponent_house_bot: string, rounds = 100) =>
+  simulate: (code_a: string, opponent: SparOpponent, rounds = 100) =>
     request<MatchOutcome>("/api/simulate", {
       method: "POST",
-      body: JSON.stringify({ code_a, opponent_house_bot, rounds }),
+      body: JSON.stringify({ code_a, opponent_type: opponent.type, opponent_id: opponent.id, rounds }),
     }),
   submitBot: (name: string, author: string, dorm: string, code: string) =>
     request<BotEntry>("/api/bots", {
@@ -79,6 +95,8 @@ export interface RoundRecord {
 
 export interface ActiveReplay {
   mode: "simulate" | "ranked";
+  /** True when a simulation was a blind spar against an enlisted leaderboard bot. */
+  blindSpar?: boolean;
   botAName: string;
   botBName: string;
   winner: "A" | "B" | "TIE";

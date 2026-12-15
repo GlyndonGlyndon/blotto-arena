@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import BotEditor from "@/components/BotEditor";
 import BattleDispatch from "@/components/BattleDispatch";
 import CampusMap from "@/components/CampusMap";
 import FieldManual from "@/components/FieldManual";
-import { ActiveReplay, api, BotEntry, DormEntry, MatchOutcome } from "@/lib/api";
+import GauntletTracker, { recordGauntletVictory } from "@/components/GauntletTracker";
+import { ActiveReplay, api, BotEntry, DormEntry, HouseBot, MatchOutcome, SparOpponent } from "@/lib/api";
 import { BOT_PRESETS, BotPreset, STARTER_CODE } from "@/lib/botTemplates";
 
 const CASTLE_NAMES = ["The Oval", "Lake Lagunita", "Green Library", "Hoover Tower", "Main Quad"];
 
+const DEFAULT_OPPONENT: SparOpponent = { type: "house", id: "UniformBot" };
+
 type ArenaData = {
-  houseBots: { name: string; description: string }[];
+  houseBots: HouseBot[];
   dorms: string[];
   leaderboard: BotEntry[];
   dormBoard: DormEntry[];
@@ -48,8 +51,12 @@ export default function BlottoArenaPage() {
     previousDraft: string | null;
   } | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
-  const [houseBots, setHouseBots] = useState<{ name: string; description: string }[]>([]);
-  const [selectedHouseBot, setSelectedHouseBot] = useState("UniformBot");
+  const [houseBots, setHouseBots] = useState<HouseBot[]>([]);
+  const [opponent, setOpponent] = useState<SparOpponent>(DEFAULT_OPPONENT);
+  // Briefly highlights the sparring bar after a leaderboard "Spar" click.
+  const [sparFlash, setSparFlash] = useState(false);
+  const workshopRef = useRef<HTMLDivElement>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dorms, setDorms] = useState<string[]>([]);
   const [leaderboard, setLeaderboard] = useState<BotEntry[]>([]);
   const [dormBoard, setDormBoard] = useState<DormEntry[]>([]);
@@ -133,6 +140,12 @@ export default function BlottoArenaPage() {
     // Keep the student's chosen dorm across refreshes; default to the first one.
     if (data.dorms.length) setDorm((current) => current || data.dorms[0]);
     setLeaderboard(data.leaderboard);
+    // Keep a blind-spar target's displayed Elo current after ranked matches.
+    setOpponent((cur) => {
+      if (cur.type !== "bot") return cur;
+      const fresh = data.leaderboard.find((b) => b.id === cur.id);
+      return fresh && fresh.elo !== cur.elo ? { ...cur, elo: fresh.elo } : cur;
+    });
     setDormBoard(data.dormBoard);
   }, []);
 
@@ -166,15 +179,48 @@ export default function BlottoArenaPage() {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await api.simulate(code, selectedHouseBot, 100);
+      const res = await api.simulate(code, opponent, 100);
       setSimResult(res);
-      startReplay({ ...res, mode: "simulate", botAName: "Your Bot", botBName: selectedHouseBot });
+      const blindSpar = opponent.type === "bot";
+      const oppName = res.opponent_name ?? (blindSpar ? opponent.name : opponent.id);
+      startReplay({ ...res, mode: "simulate", blindSpar, botAName: "Your Bot", botBName: oppName });
+      if (opponent.type === "house" && res.winner === "A" && res.forfeit_by === null) {
+        recordGauntletVictory(opponent.id);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Simulation failed.");
     } finally {
       setLoading(false);
     }
   }
+
+  function handleSelectOpponent(value: string) {
+    const [kind, id] = value.split(":", 2) as ["house" | "bot", string];
+    if (kind === "house") {
+      setOpponent({ type: "house", id });
+      return;
+    }
+    const bot = leaderboard.find((b) => b.id === Number(id));
+    if (bot) setOpponent({ type: "bot", id: bot.id, name: bot.name, dorm: bot.dorm, elo: bot.elo });
+  }
+
+  function handleSparWith(bot: BotEntry) {
+    setOpponent({ type: "bot", id: bot.id, name: bot.name, dorm: bot.dorm, elo: bot.elo });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    workshopRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    setSparFlash(true);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setSparFlash(false), 2200);
+  }
+
+  useEffect(
+    () => () => {
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+    },
+    [],
+  );
+
+  const opponentValue = `${opponent.type}:${opponent.id}`;
 
   async function handleSubmitBot(e: React.FormEvent) {
     e.preventDefault();
@@ -282,7 +328,10 @@ export default function BlottoArenaPage() {
 
         {/* Strategy Desk + Enlistment Folio */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          <div className={`${manualOpen ? "lg:col-span-12" : "lg:col-span-8"} space-y-4`}>
+          <div
+            ref={workshopRef}
+            className={`${manualOpen ? "lg:col-span-12" : "lg:col-span-8"} scroll-mt-6 space-y-4`}
+          >
             <div className="flex flex-wrap items-end justify-between gap-2 px-1">
               <div>
                 <span className="font-script text-3xl leading-none text-[#842020]">
@@ -379,22 +428,46 @@ export default function BlottoArenaPage() {
             </div>
 
             {/* Sparring Bar */}
-            <div className="parchment-folio flex flex-wrap items-center justify-between gap-4 rounded-[24px] px-5 py-4">
+            <div
+              className={`parchment-folio flex flex-wrap items-center justify-between gap-4 rounded-[24px] px-5 py-4 transition-shadow duration-500 ${
+                sparFlash ? "shadow-[0_0_0_3px_#1D3557,0_0_18px_rgba(29,53,87,0.35)]" : ""
+              }`}
+            >
               <div className="flex flex-wrap items-center gap-3">
-                <label htmlFor="house-bot" className="text-xs italic text-[#5A4634]">
+                <label htmlFor="spar-opponent" className="text-xs italic text-[#5A4634]">
                   Spar against:
                 </label>
                 <select
-                  id="house-bot"
-                  value={selectedHouseBot}
-                  onChange={(e) => setSelectedHouseBot(e.target.value)}
-                  className="rounded-full border border-[#B89F79] bg-[#FAF3E4] px-4 py-1.5 text-sm text-[#2A1F16] focus:border-[#842020] focus:outline-none"
+                  id="spar-opponent"
+                  value={opponentValue}
+                  onChange={(e) => handleSelectOpponent(e.target.value)}
+                  className="max-w-full rounded-full border border-[#B89F79] bg-[#FAF3E4] px-4 py-1.5 text-sm text-[#2A1F16] focus:border-[#842020] focus:outline-none"
                 >
-                  {houseBots.map((hb) => (
-                    <option key={hb.name} value={hb.name}>
-                      {hb.name}
-                    </option>
-                  ))}
+                  <optgroup label="House Commanders (Campaign Gauntlet)">
+                    {houseBots.map((hb) => (
+                      <option key={hb.name} value={`house:${hb.name}`}>
+                        {hb.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Enlisted Leaderboard Bots (Blind Sparring)">
+                    {leaderboard.length === 0 && (
+                      <option disabled value="">
+                        No bots enlisted yet
+                      </option>
+                    )}
+                    {leaderboard.map((b) => (
+                      <option key={b.id} value={`bot:${b.id}`}>
+                        {b.name} — {b.dorm} · {b.elo} Elo
+                      </option>
+                    ))}
+                    {/* Keep a targeted bot selectable if it drops off the fetched leaderboard. */}
+                    {opponent.type === "bot" && !leaderboard.some((b) => b.id === opponent.id) && (
+                      <option value={opponentValue}>
+                        {opponent.name} — {opponent.dorm} · {opponent.elo} Elo
+                      </option>
+                    )}
+                  </optgroup>
                 </select>
                 <button
                   onClick={handleSimulate}
@@ -418,7 +491,37 @@ export default function BlottoArenaPage() {
                   {simResult.forfeit_by && ` · Forfeit by ${simResult.forfeit_by}`}
                 </div>
               )}
+
+              {opponent.type === "bot" && (
+                <div
+                  role="status"
+                  className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#D6C7A5] pt-3 text-xs text-[#3E2F22]"
+                >
+                  <span className="rounded-full border border-[#1D3557] bg-[#E4E8EE] px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D3557]">
+                    Unranked Blind Spar • Elo Unaffected
+                  </span>
+                  <span>
+                    Target: <strong className="text-[#1D3557]">{opponent.name}</strong>{" "}
+                    <span className="italic text-[#6D5640]">
+                      ({opponent.dorm}, {opponent.elo} Elo) — its code stays sealed.
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOpponent(DEFAULT_OPPONENT)}
+                    className="font-bold text-[#842020] underline decoration-dotted underline-offset-2 hover:text-[#6E1A1A]"
+                  >
+                    Reset to House Bot
+                  </button>
+                </div>
+              )}
             </div>
+
+            <GauntletTracker
+              houseBots={houseBots}
+              activeTarget={opponent.type === "house" ? opponent.id : null}
+              onSelectTarget={(name) => setOpponent({ type: "house", id: name })}
+            />
           </div>
 
           {/* Enlistment Folio */}
@@ -586,12 +689,15 @@ export default function BlottoArenaPage() {
                     <th className="pb-2.5 font-normal">Dorm</th>
                     <th className="pb-2.5 text-right font-normal">Elo</th>
                     <th className="pb-2.5 text-right font-normal">W–L–T</th>
+                    <th className="pb-2.5 text-right font-normal">
+                      <span className="sr-only">Spar</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DFD0B4]">
                   {leaderboard.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center italic text-[#6D5640]">
+                      <td colSpan={6} className="py-8 text-center italic text-[#6D5640]">
                         No bots enlisted yet.
                       </td>
                     </tr>
@@ -607,6 +713,20 @@ export default function BlottoArenaPage() {
                         <td className="py-3 text-right font-bold text-[#842020]">{b.elo}</td>
                         <td className="py-3 text-right text-xs text-[#5A4634]">
                           {b.wins}–{b.losses}–{b.ties}
+                        </td>
+                        <td className="py-3 pl-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSparWith(b)}
+                            aria-label={`Spar against ${b.name} (unranked)`}
+                            className={`rounded-full border px-3 py-0.5 text-[11px] font-bold tracking-wide transition ${
+                              opponent.type === "bot" && opponent.id === b.id
+                                ? "border-[#1D3557] bg-[#1D3557] text-[#F6EBD4]"
+                                : "border-[#1D3557]/60 bg-[#FBF7EB] text-[#1D3557] hover:bg-[#1D3557] hover:text-[#F6EBD4]"
+                            }`}
+                          >
+                            Spar
+                          </button>
                         </td>
                       </tr>
                     ))
