@@ -34,7 +34,7 @@ from db.database import (
 )
 from engine.elo import update_elo
 from engine.house_bots import HOUSE_BOTS
-from engine.sandbox import SandboxSecurityError, run_sandboxed_match, validate_bot_ast
+from engine.sandbox import SandboxSecurityError, check_bot_loads, run_sandboxed_match
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -93,9 +93,9 @@ def list_house_bots():
 @app.post("/api/validate")
 def validate_code(req: ValidateCodeRequest):
     try:
-        validate_bot_ast(req.code)
+        check_bot_loads(req.code, label="Your bot")
         return {"valid": True, "error": None}
-    except SandboxSecurityError as exc:
+    except (SandboxSecurityError, TimeoutError) as exc:
         return {"valid": False, "error": str(exc)}
 
 
@@ -109,7 +109,9 @@ def simulate_match(req: SimulateMatchRequest):
         raise HTTPException(status_code=400, detail=f"Unknown house bot '{req.opponent_house_bot}'.")
 
     try:
-        result = run_sandboxed_match(req.code_a, code_b, total_rounds=req.rounds)
+        result = run_sandboxed_match(
+            req.code_a, code_b, total_rounds=req.rounds, labels=("Your bot", "Opponent bot")
+        )
     except SandboxSecurityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except TimeoutError as exc:
@@ -154,9 +156,11 @@ def submit_bot(req: SubmitBotRequest):
         )
 
     try:
-        validate_bot_ast(req.code)
+        check_bot_loads(req.code, label="Your bot")
     except SandboxSecurityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
 
     try:
         bot = create_bot(req.name.strip(), req.author.strip(), req.dorm, req.code, db_path=DB_PATH)
@@ -193,7 +197,12 @@ def run_ranked_match(req: RankedMatchRequest):
         raise HTTPException(status_code=404, detail="One or both bot IDs were not found.")
 
     try:
-        result = run_sandboxed_match(bot_a["code"], bot_b["code"], total_rounds=req.rounds)
+        result = run_sandboxed_match(
+            bot_a["code"],
+            bot_b["code"],
+            total_rounds=req.rounds,
+            labels=(f"Bot '{bot_a['name']}'", f"Bot '{bot_b['name']}'"),
+        )
     except SandboxSecurityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except TimeoutError as exc:

@@ -182,3 +182,31 @@ def test_simulate_and_ranked_match_return_history_and_elo_deltas():
     assert m["elo_delta_a"] > 0
     assert m["elo_delta_b"] < 0
 
+
+
+
+def test_submit_rejects_top_level_runtime_error():
+    resp = client.post(
+        "/api/bots",
+        json={
+            "name": "LoudBot",
+            "author": "Tester",
+            "dorm": DORM_A,
+            "code": 'print("hi")\ndef play_round(state, memory):\n    return [20]*5',
+        },
+    )
+    assert resp.status_code == 400
+    assert "NameError" in resp.json()["detail"]
+
+
+def test_ranked_match_returns_400_for_stored_bot_that_fails_to_load(isolated_db):
+    """Bots saved before load-checking existed must not crash ranked matches."""
+    from db.database import create_bot
+
+    good = create_bot("GoodBot", "A", DORM_A, "def play_round(s, m):\n    return [20]*5", db_path=isolated_db)
+    broken = create_bot(
+        "BrokenBot", "B", DORM_B, "x = 1/0\ndef play_round(s, m):\n    return [20]*5", db_path=isolated_db
+    )
+    resp = client.post("/api/matches", json={"bot_a_id": good["id"], "bot_b_id": broken["id"], "rounds": 3})
+    assert resp.status_code == 400
+    assert resp.json()["detail"].startswith("Bot 'BrokenBot' failed to load")

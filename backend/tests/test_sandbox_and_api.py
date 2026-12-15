@@ -1,6 +1,14 @@
+import re
+
 import pytest
 from api.main import app
-from engine.sandbox import SandboxSecurityError, run_sandboxed_match, validate_bot_ast
+from engine.sandbox import (
+    BotLoadError,
+    SandboxSecurityError,
+    check_bot_loads,
+    run_sandboxed_match,
+    validate_bot_ast,
+)
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -80,3 +88,56 @@ def test_api_simulate_against_house_bot():
     assert data["score_a"] == 1500
     assert data["score_b"] == 500
     assert data["forfeit_by"] is None
+
+
+# --- Top-level (load-time) bot errors -> clean 400, never 500 ---
+
+VALID_BOT = "def play_round(state, memory):\n    return [20, 20, 20, 20, 20]"
+TOP_LEVEL_PRINT = 'print("hello")\n' + VALID_BOT
+TOP_LEVEL_ZERO_DIV = "x = 1 / 0\n" + VALID_BOT
+SHADOWED_PLAY_ROUND = VALID_BOT + "\nplay_round = 5"
+TOP_LEVEL_SYSTEM_EXIT = "raise SystemExit(3)\n" + VALID_BOT
+
+
+@pytest.mark.parametrize(
+    ("code", "fragment"),
+    [
+        (TOP_LEVEL_PRINT, "line 1): NameError"),
+        (TOP_LEVEL_ZERO_DIV, "ZeroDivisionError"),
+        (SHADOWED_PLAY_ROUND, "must be a callable"),
+        (TOP_LEVEL_SYSTEM_EXIT, "SystemExit"),
+    ],
+)
+def test_check_bot_loads_reports_top_level_errors(code, fragment):
+    with pytest.raises(BotLoadError, match=re.escape(fragment)):
+        check_bot_loads(code)
+
+
+def test_check_bot_loads_times_out_on_top_level_infinite_loop():
+    with pytest.raises(TimeoutError, match="to load"):
+        check_bot_loads("while True:\n    pass\n" + VALID_BOT, timeout_sec=0.5)
+
+
+def test_sandboxed_match_names_the_bot_that_failed_to_load():
+    with pytest.raises(BotLoadError, match="Bot B failed to load"):
+        run_sandboxed_match(VALID_BOT, TOP_LEVEL_ZERO_DIV, total_rounds=3)
+
+
+def test_api_validate_rejects_top_level_runtime_error():
+    resp = client.post("/api/validate", json={"code": TOP_LEVEL_PRINT})
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
+    assert "NameError" in resp.json()["error"]
+
+
+def test_api_simulate_returns_400_for_top_level_runtime_error():
+    resp = client.post("/api/simulate", json={"code_a": TOP_LEVEL_PRINT, "rounds": 3})
+    assert resp.status_code == 400
+    assert resp.json()["detail"].startswith("Your bot failed to load (line 1): NameError")
+
+    resp = client.post(
+        "/api/simulate",
+        json={"code_a": VALID_BOT, "code_b": TOP_LEVEL_ZERO_DIV, "rounds": 3},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"].startswith("Opponent bot failed to load")
