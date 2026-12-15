@@ -1,12 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import BotEditor from "@/components/BotEditor";
+import CampusMap from "@/components/CampusMap";
 import { api, BotEntry, DormEntry, MatchOutcome } from "@/lib/api";
 
 const STARTER_CODE = `def play_round(state, memory):
-    # Allocate 100 troops across 5 castles (values: 10, 20, 30, 40, 50)
+    # [Oval (10), Lagunita (20), Green (30), Hoover (40), Main Quad (50)]
     return [0, 0, 33, 33, 34]
 `;
+
+function CalligraphicDivider({ label }: { label: string }) {
+  return (
+    <div className="flex items-center justify-center gap-4 py-1 text-[#8A704E]" aria-hidden="true">
+      <span className="h-px flex-1 bg-gradient-to-r from-transparent via-[#BFA883] to-[#9E8462]" />
+      <span className="font-script text-2xl text-[#842020]">{label}</span>
+      <span className="h-px flex-1 bg-gradient-to-l from-transparent via-[#BFA883] to-[#9E8462]" />
+    </div>
+  );
+}
 
 export default function BlottoArenaPage() {
   const [code, setCode] = useState(STARTER_CODE);
@@ -16,16 +28,13 @@ export default function BlottoArenaPage() {
   const [leaderboard, setLeaderboard] = useState<BotEntry[]>([]);
   const [dormBoard, setDormBoard] = useState<DormEntry[]>([]);
 
-  // Submit form state
   const [botName, setBotName] = useState("");
   const [author, setAuthor] = useState("");
   const [dorm, setDorm] = useState("");
 
-  // Ranked match state
   const [botAId, setBotAId] = useState<string>("");
   const [botBId, setBotBId] = useState<string>("");
 
-  // Feedback state
   const [simResult, setSimResult] = useState<MatchOutcome | null>(null);
   const [rankedResult, setRankedResult] = useState<MatchOutcome | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -46,7 +55,7 @@ export default function BlottoArenaPage() {
       setLeaderboard(lb.bots);
       setDormBoard(db.dorms);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to connect to backend API.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not reach the arena server.");
     }
   }
 
@@ -75,7 +84,7 @@ export default function BlottoArenaPage() {
     setStatusMsg(null);
     try {
       const created = await api.submitBot(botName, author, dorm, code);
-      setStatusMsg(`Submitted "${created.name}" for ${created.dorm} (Starting Elo: ${created.elo})`);
+      setStatusMsg(`Enlisted "${created.name}" for ${created.dorm} at ${created.elo} Elo.`);
       setBotName("");
       await refreshData();
     } catch (err) {
@@ -101,116 +110,169 @@ export default function BlottoArenaPage() {
   }
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-10">
-      <div className="max-w-6xl mx-auto space-y-8">
-        <header className="border-b border-zinc-800 pb-4 flex flex-col md:flex-row md:items-end justify-between gap-2">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-red-500">
-              Stanford Colonel Blotto Arena
-            </h1>
-            <p className="text-sm text-zinc-400">
-              100 troops · 5 castles (10–50 pts) · 100-round matches · Dorm Elo standings
-            </p>
+    <div className="min-h-screen px-4 py-8 text-[#2A1F16] sm:px-8 sm:py-10">
+      <div className="mx-auto max-w-6xl space-y-10">
+        {/* French Broadsheet Masthead */}
+        <header className="relative border-b border-[#BFA883] pb-7">
+          <div className="flex flex-wrap items-end justify-between gap-5">
+            <div>
+              <p className="font-script text-4xl leading-none text-[#842020] sm:text-5xl">
+                L&apos;Arène de Colonel Blotto
+              </p>
+              <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#2A1F16] sm:text-4xl">
+                Stanford Colonel Blotto Arena
+              </h1>
+              <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#5A4634]">
+                Dispatch one hundred troops across five campus citadels over one hundred rounds.
+                Compose your Python doctrine below, test it against house commanders, and enlist
+                your regiment for your Stanford dorm.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="hidden sm:block text-right text-xs italic text-[#6D5640]">
+                <div>{leaderboard.length} Enlisted Bots</div>
+                <div>{dormBoard.length} Active Dorms</div>
+              </div>
+              <button
+                onClick={refreshData}
+                className="rounded-full border border-[#B09670] bg-[#F3E9D4] px-5 py-2 text-xs font-bold tracking-wide text-[#4A3828] shadow-xs transition hover:bg-[#E6D7BA]"
+              >
+                Refresh Ledgers
+              </button>
+            </div>
           </div>
-          <button
-            onClick={refreshData}
-            className="text-xs px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
-          >
-            Refresh Leaderboards
-          </button>
         </header>
 
+        {/* Notices */}
         {errorMsg && (
-          <div className="p-3 rounded bg-red-950/60 border border-red-700 text-red-200 text-sm">
+          <div className="rounded-2xl border border-[#B97A76] bg-[#F2DFDA] px-5 py-3.5 text-sm text-[#761C1C]">
             {errorMsg}
           </div>
         )}
         {statusMsg && (
-          <div className="p-3 rounded bg-emerald-950/60 border border-emerald-700 text-emerald-200 text-sm">
+          <div className="rounded-2xl border border-[#8FA88B] bg-[#E3EDE0] px-5 py-3.5 text-sm text-[#264726]">
             {statusMsg}
           </div>
         )}
 
-        {/* Top Grid: Code Editor + Submit / Simulate */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold text-zinc-200">Bot Python Code</h2>
-              <span className="text-xs text-zinc-400">Must define play_round(state, memory)</span>
-            </div>
-            <textarea
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              spellCheck={false}
-              rows={14}
-              className="w-full font-mono text-sm bg-zinc-950 text-emerald-300 border border-zinc-800 rounded-lg p-3 focus:outline-none focus:border-red-500"
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <select
-                value={selectedHouseBot}
-                onChange={(e) => setSelectedHouseBot(e.target.value)}
-                className="bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-              >
-                {houseBots.map((hb) => (
-                  <option key={hb.name} value={hb.name}>
-                    vs {hb.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={handleSimulate}
-                disabled={loading}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-sm font-medium"
-              >
-                {loading ? "Running..." : "Test vs House Bot"}
-              </button>
-              {simResult && (
-                <span className="text-sm text-zinc-300">
-                  Winner: <strong className="text-white">{simResult.winner}</strong> ({simResult.score_a} –{" "}
-                  {simResult.score_b})
-                  {simResult.forfeit_by && ` · Forfeit by ${simResult.forfeit_by}`}
+        {/* Centerpiece: Detailed Cartographic Campus Map */}
+        <CampusMap />
+
+        <CalligraphicDivider label="Ordre de Bataille" />
+
+        {/* Strategy Desk + Enlistment Folio */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-8 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+              <div>
+                <span className="font-script text-3xl leading-none text-[#842020]">
+                  Doctrine
                 </span>
+                <h2 className="text-lg font-bold text-[#2A1F16]">Draft Your Strategy</h2>
+              </div>
+              <span className="text-xs italic text-[#6D5640]">
+                Must define play_round(state, memory)
+              </span>
+            </div>
+
+            <BotEditor value={code} onChange={setCode} />
+
+            {/* Sparring Bar */}
+            <div className="parchment-folio flex flex-wrap items-center justify-between gap-4 rounded-[24px] px-5 py-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor="house-bot" className="text-xs italic text-[#5A4634]">
+                  Spar against:
+                </label>
+                <select
+                  id="house-bot"
+                  value={selectedHouseBot}
+                  onChange={(e) => setSelectedHouseBot(e.target.value)}
+                  className="rounded-full border border-[#B89F79] bg-[#FAF3E4] px-4 py-1.5 text-sm text-[#2A1F16] focus:border-[#842020] focus:outline-none"
+                >
+                  {houseBots.map((hb) => (
+                    <option key={hb.name} value={hb.name}>
+                      {hb.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={handleSimulate}
+                  disabled={loading}
+                  className="wax-button rounded-full px-5 py-2 text-xs font-bold tracking-wide text-[#F6EBD4] transition disabled:opacity-50"
+                >
+                  {loading ? "Marching..." : "Test 100 Rounds"}
+                </button>
+              </div>
+
+              {simResult && (
+                <div className="text-sm text-[#3E2F22]">
+                  <strong className="text-[#842020]">
+                    {simResult.winner === "A"
+                      ? "Victory"
+                      : simResult.winner === "B"
+                      ? "Defeat"
+                      : "Stalemate"}
+                  </strong>{" "}
+                  ({simResult.score_a} – {simResult.score_b})
+                  {simResult.forfeit_by && ` · Forfeit by ${simResult.forfeit_by}`}
+                </div>
               )}
             </div>
           </div>
 
-          {/* Submit Bot Form */}
+          {/* Enlistment Folio */}
           <form
             onSubmit={handleSubmitBot}
-            className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-4 flex flex-col justify-between"
+            className="parchment-folio lg:col-span-4 flex flex-col justify-between rounded-[28px] p-6"
           >
-            <div className="space-y-3">
-              <h2 className="font-semibold text-zinc-200">Submit Ranked Bot</h2>
+            <div className="space-y-4">
+              <div className="border-b border-[#D5C2A1] pb-3">
+                <p className="font-script text-3xl leading-none text-[#842020]">Enrôlement</p>
+                <h2 className="mt-1 text-lg font-bold text-[#2A1F16]">Enlist a Ranked Bot</h2>
+              </div>
+
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Bot Name</label>
+                <label htmlFor="bot-name" className="mb-1 block text-xs italic text-[#5A4634]">
+                  Regiment / Bot Name
+                </label>
                 <input
+                  id="bot-name"
                   required
                   minLength={2}
                   maxLength={40}
                   value={botName}
                   onChange={(e) => setBotName(e.target.value)}
                   placeholder="CardinalCrusher"
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] placeholder:text-[#9A856B] focus:border-[#842020] focus:outline-none"
                 />
               </div>
+
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Author</label>
+                <label htmlFor="bot-author" className="mb-1 block text-xs italic text-[#5A4634]">
+                  Commander / SUNet
+                </label>
                 <input
+                  id="bot-author"
                   required
                   minLength={2}
                   maxLength={40}
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Your Name / SUNet"
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                  placeholder="Your Name"
+                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] placeholder:text-[#9A856B] focus:border-[#842020] focus:outline-none"
                 />
               </div>
+
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Stanford Dorm</label>
+                <label htmlFor="bot-dorm" className="mb-1 block text-xs italic text-[#5A4634]">
+                  Dorm / Residence
+                </label>
                 <select
+                  id="bot-dorm"
                   value={dorm}
                   onChange={(e) => setDorm(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                  className="w-full rounded-2xl border border-[#BFA883] bg-[#FAF3E4] px-4 py-2 text-sm text-[#2A1F16] focus:border-[#842020] focus:outline-none"
                 >
                   {dorms.map((d) => (
                     <option key={d} value={d}>
@@ -220,134 +282,177 @@ export default function BlottoArenaPage() {
                 </select>
               </div>
             </div>
+
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-sm font-medium"
+              className="prussian-button mt-6 w-full rounded-full py-2.5 text-xs font-bold tracking-wide text-[#F6EBD4] transition disabled:opacity-50"
             >
-              Submit to Arena
+              Seal &amp; Submit to Arena
             </button>
           </form>
         </section>
 
-        {/* Ranked Match Runner */}
-        <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center gap-3">
-          <h2 className="font-semibold text-zinc-200 mr-2">Run Ranked Match:</h2>
-          <select
-            value={botAId}
-            onChange={(e) => setBotAId(e.target.value)}
-            className="bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">Select Bot A</option>
-            {leaderboard.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.dorm})
-              </option>
-            ))}
-          </select>
-          <span className="text-zinc-400 text-sm">vs</span>
-          <select
-            value={botBId}
-            onChange={(e) => setBotBId(e.target.value)}
-            className="bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">Select Bot B</option>
-            {leaderboard.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.dorm})
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={handleRankedMatch}
-            disabled={loading || !botAId || !botBId}
-            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-sm font-medium"
-          >
-            Fight!
-          </button>
-          {rankedResult && (
-            <span className="text-sm text-zinc-300">
-              Winner: <strong className="text-white">{rankedResult.winner}</strong> ({rankedResult.score_a} –{" "}
-              {rankedResult.score_b}) · New Elos: {rankedResult.elo_a} / {rankedResult.elo_b}
-            </span>
-          )}
+        {/* Ranked Engagement Strip */}
+        <section className="parchment-folio rounded-[28px] px-6 py-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="pr-2">
+                <span className="font-script block text-2xl leading-none text-[#842020]">
+                  Duel Officiel
+                </span>
+                <h2 className="text-base font-bold text-[#2A1F16]">Ranked Engagement</h2>
+              </div>
+
+              <select
+                aria-label="Select Bot A"
+                value={botAId}
+                onChange={(e) => setBotAId(e.target.value)}
+                className="rounded-full border border-[#B89F79] bg-[#FAF3E4] px-4 py-1.5 text-sm text-[#2A1F16]"
+              >
+                <option value="">Select Bot A</option>
+                {leaderboard.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.dorm})
+                  </option>
+                ))}
+              </select>
+
+              <span className="font-script text-2xl text-[#6D5640]">contre</span>
+
+              <select
+                aria-label="Select Bot B"
+                value={botBId}
+                onChange={(e) => setBotBId(e.target.value)}
+                className="rounded-full border border-[#B89F79] bg-[#FAF3E4] px-4 py-1.5 text-sm text-[#2A1F16]"
+              >
+                <option value="">Select Bot B</option>
+                {leaderboard.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.dorm})
+                  </option>
+                ))}
+              </select>
+
+              <button
+                onClick={handleRankedMatch}
+                disabled={loading || !botAId || !botBId}
+                className="wax-button rounded-full px-5 py-2 text-xs font-bold tracking-wide text-[#F6EBD4] transition disabled:opacity-40"
+              >
+                Commence Match
+              </button>
+            </div>
+
+            {rankedResult && (
+              <div className="text-sm text-[#3E2F22]">
+                Victor: <strong className="text-[#842020]">{rankedResult.winner}</strong> (
+                {rankedResult.score_a} – {rankedResult.score_b}) · Elo: {rankedResult.elo_a} /{" "}
+                {rankedResult.elo_b}
+              </div>
+            )}
+          </div>
         </section>
 
-        {/* Leaderboards Grid */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Individual Bot Leaderboard */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-            <h2 className="font-semibold text-zinc-200 mb-3">Top Bots</h2>
-            <table className="w-full text-sm text-left">
-              <thead className="text-xs text-zinc-400 border-b border-zinc-800">
-                <tr>
-                  <th className="py-2">#</th>
-                  <th>Bot</th>
-                  <th>Dorm</th>
-                  <th className="text-right">Elo</th>
-                  <th className="text-right">W-L-T</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/60">
-                {leaderboard.length === 0 ? (
+        <CalligraphicDivider label="Registres d'Honneur" />
+
+        {/* Standings Ledgers */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="parchment-folio lg:col-span-7 rounded-[28px] p-6">
+            <div className="mb-4 flex items-end justify-between border-b border-[#D5C2A1] pb-3">
+              <div>
+                <span className="font-script block text-3xl leading-none text-[#842020]">
+                  Commandants
+                </span>
+                <h2 className="mt-0.5 text-lg font-bold text-[#2A1F16]">Bot Standings</h2>
+              </div>
+              <span className="text-xs italic text-[#6D5640]">Ranked by Elo</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#D5C2A1] text-xs italic text-[#6D5640]">
                   <tr>
-                    <td colSpan={5} className="py-4 text-center text-zinc-500">
-                      No bots submitted yet.
-                    </td>
+                    <th className="pb-2.5 font-normal">#</th>
+                    <th className="pb-2.5 font-normal">Bot</th>
+                    <th className="pb-2.5 font-normal">Dorm</th>
+                    <th className="pb-2.5 text-right font-normal">Elo</th>
+                    <th className="pb-2.5 text-right font-normal">W–L–T</th>
                   </tr>
-                ) : (
-                  leaderboard.map((b, i) => (
-                    <tr key={b.id}>
-                      <td className="py-2 text-zinc-400">{i + 1}</td>
-                      <td className="font-medium">{b.name}</td>
-                      <td className="text-zinc-400">{b.dorm}</td>
-                      <td className="text-right font-mono text-emerald-400">{b.elo}</td>
-                      <td className="text-right text-zinc-400">
-                        {b.wins}-{b.losses}-{b.ties}
+                </thead>
+                <tbody className="divide-y divide-[#DFD0B4]">
+                  {leaderboard.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center italic text-[#6D5640]">
+                        No bots enlisted yet.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    leaderboard.map((b, i) => (
+                      <tr key={b.id} className="transition hover:bg-[#EAE0C9]/55">
+                        <td className="py-3 text-xs text-[#6D5640]">{i + 1}</td>
+                        <td className="py-3">
+                          <div className="font-bold text-[#2A1F16]">{b.name}</div>
+                          <div className="text-xs italic text-[#6D5640]">{b.author}</div>
+                        </td>
+                        <td className="py-3 text-[#4A3828]">{b.dorm}</td>
+                        <td className="py-3 text-right font-bold text-[#842020]">{b.elo}</td>
+                        <td className="py-3 text-right text-xs text-[#5A4634]">
+                          {b.wins}–{b.losses}–{b.ties}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          {/* Stanford Dorm Leaderboard */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-            <h2 className="font-semibold text-zinc-200 mb-3">Stanford Dorm Standings</h2>
-            <table className="w-full text-sm text-left">
-              <thead className="text-xs text-zinc-400 border-b border-zinc-800">
-                <tr>
-                  <th className="py-2">#</th>
-                  <th>Dorm</th>
-                  <th className="text-right">Bots</th>
-                  <th className="text-right">Avg Elo</th>
-                  <th className="text-right">Wins</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/60">
-                {dormBoard.length === 0 ? (
+          <div className="parchment-folio lg:col-span-5 rounded-[28px] p-6">
+            <div className="mb-4 flex items-end justify-between border-b border-[#D5C2A1] pb-3">
+              <div>
+                <span className="font-script block text-3xl leading-none text-[#293F52]">
+                  Résidences
+                </span>
+                <h2 className="mt-0.5 text-lg font-bold text-[#2A1F16]">Dorm Standings</h2>
+              </div>
+              <span className="text-xs italic text-[#6D5640]">Average Elo</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#D5C2A1] text-xs italic text-[#6D5640]">
                   <tr>
-                    <td colSpan={5} className="py-4 text-center text-zinc-500">
-                      Submit a bot to put your dorm on the board.
-                    </td>
+                    <th className="pb-2.5 font-normal">#</th>
+                    <th className="pb-2.5 font-normal">Dorm</th>
+                    <th className="pb-2.5 text-right font-normal">Bots</th>
+                    <th className="pb-2.5 text-right font-normal">Avg Elo</th>
+                    <th className="pb-2.5 text-right font-normal">Wins</th>
                   </tr>
-                ) : (
-                  dormBoard.map((d, i) => (
-                    <tr key={d.dorm}>
-                      <td className="py-2 text-zinc-400">{i + 1}</td>
-                      <td className="font-medium">{d.dorm}</td>
-                      <td className="text-right text-zinc-400">{d.bot_count}</td>
-                      <td className="text-right font-mono text-red-400">{d.avg_elo}</td>
-                      <td className="text-right text-zinc-400">{d.total_wins}</td>
+                </thead>
+                <tbody className="divide-y divide-[#DFD0B4]">
+                  {dormBoard.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center italic text-[#6D5640]">
+                        Enlist a bot to place your dorm on the ledger.
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    dormBoard.map((d, i) => (
+                      <tr key={d.dorm} className="transition hover:bg-[#EAE0C9]/55">
+                        <td className="py-3 text-xs text-[#6D5640]">{i + 1}</td>
+                        <td className="py-3 font-bold text-[#2A1F16]">{d.dorm}</td>
+                        <td className="py-3 text-right text-[#5A4634]">{d.bot_count}</td>
+                        <td className="py-3 text-right font-bold text-[#293F52]">{d.avg_elo}</td>
+                        <td className="py-3 text-right text-xs text-[#5A4634]">{d.total_wins}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
       </div>
-    </main>
+    </div>
   );
 }
