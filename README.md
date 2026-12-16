@@ -51,7 +51,7 @@ def play_round(state, memory):
     return move
 ```
 
-This bot beats all four house bots. It's also easy to exploit, because it always reacts to the *last* round. Can you write a bot that beats it?
+This bot beats the first four house bots. It's also easy to exploit, because it always reacts to the *last* round. Can you write a bot that beats it?
 
 ### Your move
 
@@ -97,6 +97,13 @@ The in-app **Field Manual** has the same reference plus code snippets.
 | `ProportionalBot` | Matches citadel values: `[10, 15, 20, 25, 30]` |
 | `TopThreeRushBot` | Gives up the 10 and 15 citadels to overwhelm the 20, 25 and 30 |
 | `CounterAdaptiveBot` | Tracks your average per citadel and outbids you on the most valuable ones it can win |
+| `GrandMarshalBot` | *Classified.* See the final challenge below |
+
+### The final challenge: `GrandMarshalBot`
+
+`GrandMarshalBot` is the arena's final commander, built to be very hard to beat. Its strategy isn't explained in the app, but nothing about it is secret: the complete source is the `grand_marshal_bot` function in [`backend/engine/house_bots.py`](backend/engine/house_bots.py), with field notes in the comments.
+
+Study it, reverse-engineer it, and write a bot that beats it. It's **Tier V**, the last stage of the House Commander Gauntlet: pick it from the **House Commanders** list in the Workshop to spar against it.
 
 ---
 

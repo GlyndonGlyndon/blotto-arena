@@ -12,6 +12,7 @@ const TIER_META: Record<string, { archetype: string }> = {
   ProportionalBot: { archetype: "Weighted Column" },
   TopThreeRushBot: { archetype: "Grand Assault" },
   CounterAdaptiveBot: { archetype: "Adaptive Counterspy" },
+  GrandMarshalBot: { archetype: "Classified Doctrine" },
 };
 const TIER_ORDER = Object.keys(TIER_META);
 const NUMERALS = ["I", "II", "III", "IV", "V", "VI"];
@@ -82,7 +83,7 @@ export default function GauntletTracker({ houseBots, activeTarget, onSelectTarge
       const i = TIER_ORDER.indexOf(name);
       return i === -1 ? TIER_ORDER.length : i;
     };
-    return [...houseBots].sort((a, b) => rank(a.name) - rank(b.name)).slice(0, 4);
+    return [...houseBots].sort((a, b) => rank(a.name) - rank(b.name)).slice(0, TIER_ORDER.length);
   }, [houseBots]);
 
   if (tiers.length === 0) return null;
@@ -116,7 +117,7 @@ export default function GauntletTracker({ houseBots, activeTarget, onSelectTarge
           return (
             <Fragment key={bot.name}>
               {i > 0 && (
-                <li aria-hidden="true" className="mt-6 h-px min-w-3 flex-1 self-start">
+                <li aria-hidden="true" className="mt-6 h-px min-w-1.5 flex-1 self-start">
                   <span
                     className={`block h-px w-full border-t-2 border-dashed ${
                       defeated && cleared.has(tiers[i - 1].name) ? "border-[#842020]/60" : "border-[#BFA883]"
@@ -124,7 +125,7 @@ export default function GauntletTracker({ houseBots, activeTarget, onSelectTarge
                   />
                 </li>
               )}
-              <li className="flex w-[4.5rem] shrink-0 flex-col items-center text-center sm:w-24">
+              <li className="flex w-14 shrink-0 flex-col items-center text-center sm:w-24">
                 <button
                   type="button"
                   onClick={() => onSelectTarget(bot.name)}
