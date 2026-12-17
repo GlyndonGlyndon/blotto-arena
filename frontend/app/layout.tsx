@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Libre_Baskerville, Pinyon_Script } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
 const baskerville = Libre_Baskerville({
@@ -49,6 +50,7 @@ export default function RootLayout({
     <html lang="en" className={`${baskerville.variable} ${pinyon.variable}`}>
       <body className="font-[family-name:var(--font-baskerville),Baskerville,Georgia,serif] antialiased">
         {children}
+        <Analytics />
       </body>
     </html>
   );
