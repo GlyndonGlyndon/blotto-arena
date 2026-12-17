@@ -132,7 +132,7 @@ cd backend
 uvicorn api.main:app --reload --port 8000
 ```
 
-The SQLite database (`backend/blotto.db`) is created automatically on first run.
+The SQLite database (`backend/blotto.db`) is created automatically on first run. To fill an empty arena with six starter bots and an opening round-robin, run `python scripts/seed_arena.py` from `backend/`. It's safe to re-run: existing bots are skipped, and matches are only created while the matches table is empty.
 
 ### Frontend (Next.js on port 3000)
 
@@ -142,7 +142,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:3000**. Use `localhost`, not `127.0.0.1`, because the API's CORS settings only allow `http://localhost:3000`.
+Open **http://localhost:3000** (or `http://127.0.0.1:3000`; the API allows both by default).
 
 The frontend calls the API at `http://127.0.0.1:8000` by default. To point it somewhere else, set `NEXT_PUBLIC_API_URL`.
 
@@ -156,11 +156,32 @@ cd frontend && npm run lint && npm run build
 
 ---
 
+## Deploying
+
+The backend deploys as a container with `backend/` as the service root (Railway or Fly.io); the frontend deploys to Vercel.
+
+1. **Backend.** Build `backend/Dockerfile`, mount a persistent volume at `/data`, and point the platform's health check at `GET /api/health`. The image runs a single uvicorn worker on `$PORT`. That's deliberate: the rate limiter keeps its counts in process memory.
+2. **Seed once.** Run `python scripts/seed_arena.py` inside the running container to populate `/data/blotto.db`.
+3. **Frontend.** Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL` in Vercel *before* building, because Next.js bakes `NEXT_PUBLIC_*` values into the build.
+4. **Close the loop.** Set the backend's `CORS_ORIGINS` to the Vercel domain.
+
+| Variable | Where | Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `BLOTTO_DB_PATH` | backend | `backend/blotto.db` (`/data/blotto.db` in the image) | SQLite file; its folder is created if missing. WAL mode is enabled automatically. |
+| `CORS_ORIGINS` | backend | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated origins allowed to call the API |
+| `BLOTTO_TRUSTED_PROXIES` | backend | `0` (`1` in the image) | Reverse proxies in front of the API, so rate limits see real client IPs |
+| `BLOTTO_RATE_LIMIT` | backend | `1` | Set to `0` to disable rate limiting |
+| `NEXT_PUBLIC_API_URL` | frontend | `http://127.0.0.1:8000` | API base URL |
+| `NEXT_PUBLIC_SITE_URL` | frontend | `http://localhost:3000` | Public site URL, used for absolute link-preview (Open Graph) URLs |
+
+---
+
 ## API
 
 | Method | Route | Purpose |
 | :--- | :--- | :--- |
-| `GET` | `/health` | Health check |
+| `GET` | `/health` | Liveness check |
+| `GET` | `/api/health` | Health check that also reads the database (`503` if it's unreachable) |
 | `GET` | `/api/house-bots` | List house bots and their strategies |
 | `GET` | `/api/dorms` | List dorms |
 | `POST` | `/api/validate` | Check that bot code passes the sandbox and loads (`{valid, error}`) |
@@ -169,6 +190,7 @@ cd frontend && npm run lint && npm run build
 | `POST` | `/api/matches` | Ranked match between two enlisted bots; updates Elo |
 | `GET` | `/api/leaderboard` | Bot standings (`?dorm=` and `?limit=` optional) |
 | `GET` | `/api/leaderboard/dorms` | Dorm standings |
+| `GET` | `/api/matches/{id}` | Replay of a ranked match |
 
 Rejected bot code returns **400** with an error message. A match over the time limit returns **408**.
 
@@ -178,16 +200,21 @@ Rejected bot code returns **400** with an error message. A match over the time l
 
 ```
 backend/
-  api/main.py          FastAPI routes
+  api/main.py          FastAPI routes, CORS, health checks
+  api/ranked.py        Ranked match execution (shared by the API and the seed script)
   engine/game.py       Match loop, scoring, citadel weights, `state` contract
   engine/validator.py  Move validation
   engine/sandbox.py    Syntax checks, restricted imports, built-ins, timeout
   engine/house_bots.py Built-in opponents
   engine/elo.py        Elo ratings
   db/database.py       SQLite storage and leaderboards
+  scripts/seed_arena.py  Day-1 starter bots and opening matches
   tests/               pytest suite
+  Dockerfile           Production image (single uvicorn worker, /data volume)
 frontend/
   app/page.tsx         Arena page: editor, sparring, enlistment, leaderboards
+  app/opengraph-image.tsx  Social preview card for shared links
+  assets/fonts/        Libre Baskerville TTFs for the preview card (SIL OFL, see OFL.txt)
   components/          CampusMap (replay), BattleDispatch, FieldManual, BotEditor
   lib/api.ts           API client and types
   lib/botTemplates.ts  Starter code and example bots

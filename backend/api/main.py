@@ -1,30 +1,12 @@
 import hashlib
 import inspect
+import os
 import secrets
 import sqlite3
+from contextlib import closing
 from typing import Literal
 
-# Add resolve_round to your existing import from engine.game
-from engine.game import resolve_round
-
-
-def serialize_history(result) -> list[dict]:
-    rounds = []
-    for idx, (alloc_a, alloc_b) in enumerate(
-        zip(result.history_a, result.history_b), start=1
-    ):
-        pts_a, pts_b = resolve_round(alloc_a, alloc_b)
-        rounds.append(
-            {
-                "round": idx,
-                "alloc_a": list(alloc_a),
-                "alloc_b": list(alloc_b),
-                "score_a": pts_a,
-                "score_b": pts_b,
-            }
-        )
-    return rounds
-
+from api.ranked import play_ranked_match, serialize_history
 from api.rate_limit import rate_limit
 from db.database import (
     ALL_AFFILIATIONS,
@@ -34,14 +16,13 @@ from db.database import (
     create_bot,
     get_bot,
     get_bot_leaderboard,
+    get_connection,
     get_dorm_leaderboard,
     get_match,
     init_db,
     public_bot,
-    record_ranked_match,
     update_bot_code,
 )
-from engine.elo import update_elo
 from engine.house_bots import HOUSE_BOTS
 from engine.sandbox import (
     BotLoadError,
@@ -54,6 +35,21 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+
+
+def parse_cors_origins(raw: str | None) -> list[str]:
+    """Comma-separated origins from $CORS_ORIGINS; whitespace and empty entries are ignored.
+
+    Unset or effectively empty values fall back to the local dev origins, so a stray comma
+    never leaves the API with an empty allowlist.
+    """
+    origins = [o.strip().rstrip("/") for o in (raw or "").split(",") if o.strip()]
+    return origins or parse_cors_origins(DEFAULT_CORS_ORIGINS)
+
+
+CORS_ORIGINS = parse_cors_origins(os.getenv("CORS_ORIGINS"))
+
 app = FastAPI(title="Stanford Blotto Arena API", version="0.1.0")
 DB_PATH = DEFAULT_DB_PATH
 init_db(DB_PATH)
@@ -61,7 +57,7 @@ init_db(DB_PATH)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -133,6 +129,17 @@ def _house_bot_to_source(bot_name: str) -> str:
 
 @app.get("/health")
 def health_check():
+    return {"status": "ok"}
+
+
+@app.get("/api/health")
+def api_health_check():
+    """Liveness plus a real read of the SQLite file, so platform health checks catch a missing volume."""
+    try:
+        with closing(get_connection(DB_PATH)) as conn:
+            conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable.") from exc
     return {"status": "ok"}
 
 
@@ -390,50 +397,11 @@ def run_ranked_match(req: RankedMatchRequest):
         raise HTTPException(status_code=404, detail="One or both bot IDs were not found.")
 
     try:
-        result = run_sandboxed_match(
-            bot_a["code"],
-            bot_b["code"],
-            total_rounds=req.rounds,
-            labels=(f"Bot '{bot_a['name']}'", f"Bot '{bot_b['name']}'"),
-        )
+        return play_ranked_match(bot_a, bot_b, req.rounds, DB_PATH)
     except SandboxSecurityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=408, detail=str(exc)) from exc
-
-    new_elo_a, new_elo_b = update_elo(bot_a["elo"], bot_b["elo"], result.winner)
-    elo_delta_a = round(new_elo_a - bot_a["elo"], 1)
-    elo_delta_b = round(new_elo_b - bot_b["elo"], 1)
-    history = serialize_history(result)
-    match_id = record_ranked_match(
-        bot_a_id=bot_a["id"],
-        bot_b_id=bot_b["id"],
-        winner=result.winner,
-        score_a=result.score_a,
-        score_b=result.score_b,
-        rounds_played=result.rounds_played,
-        new_elo_a=new_elo_a,
-        new_elo_b=new_elo_b,
-        forfeit_by=result.forfeit_by,
-        db_path=DB_PATH,
-        history=history,
-        elo_delta_a=elo_delta_a,
-        elo_delta_b=elo_delta_b,
-    )
-
-    return {
-        "match_id": match_id,
-        "winner": result.winner,
-        "score_a": result.score_a,
-        "score_b": result.score_b,
-        "rounds_played": result.rounds_played,
-        "forfeit_by": result.forfeit_by,
-        "elo_a": round(new_elo_a, 1),
-        "elo_b": round(new_elo_b, 1),
-        "elo_delta_a": elo_delta_a,
-        "elo_delta_b": elo_delta_b,
-        "history": history,
-    }
 
 
 @app.get("/api/matches/{match_id}")

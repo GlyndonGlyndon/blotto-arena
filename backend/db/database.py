@@ -1,9 +1,24 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "blotto.db"
+LOCAL_DB_PATH = Path(__file__).resolve().parent.parent / "blotto.db"
+BUSY_TIMEOUT_MS = 5000
+
+
+def resolve_db_path() -> Path | str:
+    """Database location: $BLOTTO_DB_PATH (e.g. /data/blotto.db on a mounted volume), else backend/blotto.db."""
+    raw = os.getenv("BLOTTO_DB_PATH", "").strip()
+    if not raw:
+        return LOCAL_DB_PATH
+    if raw == ":memory:":
+        return raw
+    return Path(raw).expanduser()
+
+
+DEFAULT_DB_PATH = resolve_db_path()
 
 STANFORD_DORMS = {
     "Wilbur",
@@ -36,14 +51,24 @@ PUBLIC_BOT_FIELDS = ("id", "name", "author", "dorm", "elo", "wins", "losses", "t
 
 
 def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=BUSY_TIMEOUT_MS / 1000)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    # Per-connection settings. Readers wait up to 5s for a writer instead of failing at once.
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};")
+    conn.execute("PRAGMA synchronous = NORMAL;")  # safe with WAL; fsyncs at checkpoints only
     return conn
 
 
 def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
+    if str(db_path) != ":memory:":
+        # A fresh volume (e.g. /data) may not contain the parent directory yet.
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with get_connection(db_path) as conn:
+        # WAL is stored in the database file, so setting it once here covers every later
+        # connection: leaderboard reads no longer block on ranked-match writes. (An in-memory
+        # database reports "memory" and ignores this.)
+        conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS bots (
